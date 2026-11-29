@@ -1,4 +1,4 @@
-import { ExamMetadata, MatrixRow, Question, SpecRow, calculateExamScores } from '../types';
+import { ExamMetadata, MatrixRow, Question, SpecRow, calculateExamScores, normalizeCognitiveLevel } from '../types';
 import { safeJsonParse } from './jsonRepair';
 import { normalizeNewlines, parseRequirementsByLevel, combineRequirementsByLevel, cleanExplanationAndNotes } from '../utils/textUtils';
 import { inferQuestionCompetency } from '../utils/competencyUtils';
@@ -256,6 +256,8 @@ export class ValidationEngine {
       else if (partType === 'PART3') num = p3Num++;
       else if (partType === 'PART4') num = p4Num++;
 
+      const normalizedCogLevel = normalizeCognitiveLevel(q.cognitiveLevel);
+
       let calculatedPoint = 0.25;
       if (hasCustomMatrix && typeof q.points === 'number' && q.points > 0) {
         calculatedPoint = q.points;
@@ -268,7 +270,7 @@ export class ValidationEngine {
       } else if (partType === 'PART4') {
         calculatedPoint = typeof q.points === 'number' && q.points > 0
           ? q.points
-          : (q.cognitiveLevel === 'ADVANCED' || q.cognitiveLevel === 'VDC'
+          : (normalizedCogLevel === 'ADVANCED'
               ? metadata.questionCounts.part4_AdvancedPoints ?? 1.0
               : 1.0);
       }
@@ -332,11 +334,11 @@ export class ValidationEngine {
             : 'PHẦN IV. Tự luận'),
         number: num,
         content: cleanQuestionText(resolvedContent),
-        cognitiveLevel: q.cognitiveLevel || 'REMEMBER',
+        cognitiveLevel: normalizedCogLevel,
         points: calculatedPoint,
         topic: q.topic || metadata.chapterTitle || 'Kiến thức chung',
-        competency: q.competency || inferQuestionCompetency(metadata.subject, partType, q.cognitiveLevel || 'REMEMBER', q.topic || metadata.chapterTitle).name,
-        competencyCode: q.competencyCode || inferQuestionCompetency(metadata.subject, partType, q.cognitiveLevel || 'REMEMBER', q.topic || metadata.chapterTitle).code,
+        competency: q.competency || inferQuestionCompetency(metadata.subject, partType, normalizedCogLevel, q.topic || metadata.chapterTitle).name,
+        competencyCode: q.competencyCode || inferQuestionCompetency(metadata.subject, partType, normalizedCogLevel, q.topic || metadata.chapterTitle).code,
         explanation: cleanQuestionText(q.explanation || q.solution || q.guide || q.loiGiai || ''),
         svgDiagram: q.svgDiagram || undefined,
         solutionDiagramSvg: q.solutionDiagramSvg || undefined,
@@ -442,8 +444,64 @@ export class ValidationEngine {
       errors.push('AI không sinh ra bất kỳ câu hỏi nào trong đề thi.');
     }
 
-    // 1b. ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI VÀ PHẦN TỰ LUẬN CHÍNH XÁC 10.0 ĐIỂM
+    // 1a. ĐẢM BẢO CÂU HỎI VẬN DỤNG CAO (ADVANCED / VDC) KHI TỶ LỆ VDC > 0
+    // Khắc phục trường hợp AI bị nhầm cột Vận dụng của ma trận CV 7991 nên gán toàn bộ câu khó thành 'APPLY' thay vì 'ADVANCED'
+    const requestedAdvPct = Number(metadata.cognitiveRatio?.advanced || 0);
     const part4List = repairedQuestions.filter((q) => q.partType === 'PART4');
+    const customMatrixMentionsVdc = Boolean(
+      hasCustomMatrix &&
+      /(\bVDC\b|vận dụng cao)/i.test(
+        `${metadata.customMatrixContext || ''} ${metadata.customSpecContext || ''}`
+      )
+    );
+
+    if (repairedQuestions.length > 0 && ((!hasCustomMatrix && requestedAdvPct > 0) || customMatrixMentionsVdc)) {
+      const configuredAdvP4 =
+        part4List.length > 0
+          ? metadata.questionCounts.part4_AdvancedCount !== undefined
+            ? metadata.questionCounts.part4_AdvancedCount
+            : Math.max(1, Math.floor(part4List.length / 2))
+          : 0;
+
+      const minRequiredAdv = hasCustomMatrix
+        ? 1
+        : part4List.length > 0 && configuredAdvP4 > 0
+        ? Math.min(part4List.length, configuredAdvP4)
+        : Math.max(
+            1,
+            Math.min(
+              Math.max(1, Math.floor(repairedQuestions.length * 0.4)),
+              Math.round(repairedQuestions.length * (requestedAdvPct / 100))
+            )
+          );
+
+      const currentAdvCount = repairedQuestions.filter((q) => q.cognitiveLevel === 'ADVANCED').length;
+      if (currentAdvCount < minRequiredAdv) {
+        const needed = minRequiredAdv - currentAdvCount;
+        // Ưu tiên nâng các câu khó nhất theo thứ tự sư phạm: cuối Phần IV -> cuối Phần III -> cuối Phần II -> cuối Phần I
+        const partPriority: Array<'PART4' | 'PART3' | 'PART2' | 'PART1'> = ['PART4', 'PART3', 'PART2', 'PART1'];
+        const levelPriority: Array<'APPLY' | 'UNDERSTAND' | 'REMEMBER'> = ['APPLY', 'UNDERSTAND', 'REMEMBER'];
+        const candidates: Question[] = [];
+
+        for (const pType of partPriority) {
+          for (const lvl of levelPriority) {
+            const matched = repairedQuestions
+              .filter((q) => q.partType === pType && q.cognitiveLevel === lvl)
+              .reverse();
+            candidates.push(...matched);
+          }
+        }
+
+        let promoted = 0;
+        for (const cand of candidates) {
+          if (promoted >= needed) break;
+          cand.cognitiveLevel = 'ADVANCED';
+          promoted++;
+        }
+      }
+    }
+
+    // 1b. ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI VÀ PHẦN TỰ LUẬN CHÍNH XÁC 10.0 ĐIỂM
     if (part4List.length > 0) {
       const p1Sum = repairedQuestions
         .filter((q) => q.partType === 'PART1')
