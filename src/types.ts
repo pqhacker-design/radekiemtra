@@ -21,27 +21,71 @@ export type PartType = 'PART1' | 'PART2' | 'PART3' | 'PART4';
 
 export type CognitiveLevel = 'REMEMBER' | 'UNDERSTAND' | 'APPLY' | 'ADVANCED';
 
-export function getCognitiveTag(level?: CognitiveLevel | string, partType?: PartType | string): string {
-  let code = 'NB';
-  if (level) {
-    const l = level.toUpperCase();
-    if (l === 'REMEMBER' || l === 'NB') code = 'NB';
-    else if (l === 'UNDERSTAND' || l === 'TH') code = 'TH';
-    else if (l === 'APPLY' || l === 'VD') code = 'VD';
-    else if (l === 'ADVANCED' || l === 'VDC') code = 'VDC';
+/**
+ * Chuẩn hóa mọi biến thể mức độ nhận thức từ AI / dữ liệu cũ về 4 chuẩn:
+ * 'REMEMBER' | 'UNDERSTAND' | 'APPLY' | 'ADVANCED'
+ */
+export function normalizeCognitiveLevel(level?: CognitiveLevel | string | null): CognitiveLevel {
+  if (!level) return 'REMEMBER';
+  const raw = String(level).trim().toUpperCase();
+  const ascii = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/Đ/g, 'D')
+    .replace(/[^A-Z0-9_\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    ascii === 'ADVANCED' ||
+    ascii === 'VDC' ||
+    ascii.startsWith('VDC_') ||
+    ascii.includes('VAN DUNG CAO') ||
+    ascii.includes('HIGH APPLY') ||
+    ascii.includes('HIGH_APPLY') ||
+    ascii.includes('ADVANCED')
+  ) {
+    return 'ADVANCED';
   }
+  if (
+    ascii === 'APPLY' ||
+    ascii === 'VD' ||
+    ascii.startsWith('VD_') ||
+    ascii.includes('VAN DUNG') ||
+    ascii.includes('APPLY')
+  ) {
+    return 'APPLY';
+  }
+  if (
+    ascii === 'UNDERSTAND' ||
+    ascii === 'TH' ||
+    ascii.startsWith('TH_') ||
+    ascii.includes('THONG HIEU') ||
+    ascii === 'HIEU' ||
+    ascii.includes('UNDERSTAND')
+  ) {
+    return 'UNDERSTAND';
+  }
+  return 'REMEMBER';
+}
+
+export function getCognitiveTag(level?: CognitiveLevel | string, partType?: PartType | string): string {
+  const normalized = normalizeCognitiveLevel(level);
+  let code = 'NB';
+  if (normalized === 'UNDERSTAND') code = 'TH';
+  else if (normalized === 'APPLY') code = 'VD';
+  else if (normalized === 'ADVANCED') code = 'VDC';
+
   const isEssay = partType === 'PART4' || partType === 'ESSAY';
   const typeCode = isEssay ? 'TL' : 'TN';
   return `[${code}_${typeCode}]`;
 }
 
 export function getCognitiveLabel(level?: CognitiveLevel | string): string {
-  if (!level) return 'Nhận biết';
-  const l = level.toUpperCase();
-  if (l === 'REMEMBER' || l === 'NB') return 'Nhận biết';
-  if (l === 'UNDERSTAND' || l === 'TH') return 'Thông hiểu';
-  if (l === 'APPLY' || l === 'VD') return 'Vận dụng';
-  if (l === 'ADVANCED' || l === 'VDC') return 'Vận dụng cao';
+  const normalized = normalizeCognitiveLevel(level);
+  if (normalized === 'UNDERSTAND') return 'Thông hiểu';
+  if (normalized === 'APPLY') return 'Vận dụng';
+  if (normalized === 'ADVANCED') return 'Vận dụng cao';
   return 'Nhận biết';
 }
 
