@@ -1,6 +1,6 @@
 import React from 'react';
 import { BarChart3, PieChart, TrendingUp, CheckCircle } from 'lucide-react';
-import { ExamPackage, QuestionBankItem } from '../types';
+import { ExamPackage, QuestionBankItem, normalizeCognitiveLevel } from '../types';
 
 interface StatisticsViewProps {
   examHistory: ExamPackage[];
@@ -32,10 +32,18 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     'VẬN DỤNG': 0,
     'VẬN DỤNG CAO': 0,
   };
+  const levelKeyToLabel: Record<string, string> = {
+    REMEMBER: 'NHẬN BIẾT',
+    UNDERSTAND: 'THÔNG HIỂU',
+    APPLY: 'VẬN DỤNG',
+    ADVANCED: 'VẬN DỤNG CAO',
+  };
   questionBank.forEach((q: any) => {
-    const lvl = q?.cognitiveLevel || q?.question?.cognitiveLevel;
-    if (lvl && cognitiveMap[lvl] !== undefined) {
-      cognitiveMap[lvl]++;
+    const rawLvl = q?.cognitiveLevel || q?.question?.cognitiveLevel;
+    const normalized = normalizeCognitiveLevel(rawLvl);
+    const label = levelKeyToLabel[normalized];
+    if (label && cognitiveMap[label] !== undefined) {
+      cognitiveMap[label]++;
     }
   });
 
