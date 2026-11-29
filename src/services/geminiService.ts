@@ -1,4 +1,4 @@
-import { ExamMetadata, ExamPackage, Question } from '../types';
+import { ExamMetadata, ExamPackage, Question, normalizeCognitiveLevel } from '../types';
 import { PromptEngine } from './promptEngine';
 import { ShuffleEngine } from './shuffleEngine';
 import { ValidationEngine, cleanQuestionText } from './validationEngine';
@@ -196,7 +196,7 @@ export class GeminiService {
       partTitle: originalQuestion.partTitle || (originalQuestion.partType === 'PART1' ? 'PHẦN I' : originalQuestion.partType === 'PART2' ? 'PHẦN II' : originalQuestion.partType === 'PART3' ? 'PHẦN III' : 'PHẦN IV'),
       number: originalQuestion.number,
       content: cleanContent,
-      cognitiveLevel: parsed.cognitiveLevel || originalQuestion.cognitiveLevel,
+      cognitiveLevel: normalizeCognitiveLevel(parsed.cognitiveLevel || originalQuestion.cognitiveLevel),
       points: typeof parsed.points === 'number' ? parsed.points : originalQuestion.points,
       topic: typeof parsed.topic === 'string' && parsed.topic.trim() ? parsed.topic.trim() : (originalQuestion.topic || metadata.chapterTitle),
       competency: typeof parsed.competency === 'string' ? parsed.competency.trim() : originalQuestion.competency,
