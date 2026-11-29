@@ -203,6 +203,56 @@ Hãy phân tích kỹ từng hàng, từng cột và 3 mức độ đánh giá t
 ${mandatoryQuestionsCountSection}
 `;
     } else {
+      const advPct = Number(cognitiveRatio?.advanced || 0);
+      const remPct = Number(cognitiveRatio?.remember || 0);
+      const undPct = Number(cognitiveRatio?.understand || 0);
+      const appPct = Number(cognitiveRatio?.apply || 0);
+      const examTotalPts = totalPoints || 10.0;
+      const targetAdvPts = Math.round(examTotalPts * (advPct / 100) * 100) / 100;
+      const targetAppPts = Math.round(examTotalPts * (appPct / 100) * 100) / 100;
+      const targetUndPts = Math.round(examTotalPts * (undPct / 100) * 100) / 100;
+      const targetRemPts = Math.round(examTotalPts * (remPct / 100) * 100) / 100;
+
+      const configuredAdvInP4 =
+        p4Count > 0
+          ? questionCounts.part4_AdvancedCount !== undefined
+            ? questionCounts.part4_AdvancedCount
+            : advPct > 0
+            ? Math.max(1, Math.floor(p4Count / 2))
+            : 0
+          : 0;
+
+      const minRequiredAdvQuestions =
+        advPct > 0
+          ? Math.max(
+              1,
+              configuredAdvInP4 > 0
+                ? configuredAdvInP4
+                : Math.round(totalRequiredQuestions * (advPct / 100))
+            )
+          : 0;
+
+      const vdcMandatoryDirective =
+        advPct > 0
+          ? `
+🚨 QUY ĐỊNH BẮT BUỘC VỀ CÂU HỎI VẬN DỤNG CAO ("cognitiveLevel": "ADVANCED" / [VDC]):
+- Giáo viên đã chọn tỷ lệ Vận dụng cao = ${advPct}% (~${targetAdvPts} điểm / ${examTotalPts} điểm).
+- BẮT BUỘC phải sinh ÍT NHẤT ${minRequiredAdvQuestions} câu hỏi trong mảng "questions" có đúng trường "cognitiveLevel": "ADVANCED" (TUYỆT ĐỐI KHÔNG ĐƯỢC để 0 câu "ADVANCED" hoặc gộp hết thành "APPLY"!).
+${
+  p4Count > 0 && configuredAdvInP4 > 0
+    ? `- Cụ thể: đặt ít nhất ${configuredAdvInP4} câu Tự luận cuối cùng ở PHẦN IV mang "cognitiveLevel": "ADVANCED"${
+        targetAdvPts > configuredAdvInP4 * (questionCounts.part4_AdvancedPoints ?? 1.0) + 0.25 && (p1Count + p2Count + p3Count) > 0
+          ? ' và bổ sung thêm câu "ADVANCED" ở PHẦN III (Trả lời ngắn) hoặc câu cuối PHẦN I để tổng điểm mức VDC đạt khoảng ' + targetAdvPts + ' điểm'
+          : ''
+      }.`
+    : p4Count > 0
+    ? `- Đặt các câu "ADVANCED" ở PHẦN III (Trả lời ngắn), câu cuối PHẦN I hoặc câu cuối PHẦN IV sao cho tổng điểm mức VDC đạt khoảng ${targetAdvPts} điểm.`
+    : `- Vì đề thi không có Phần IV Tự luận, BẮT BUỘC đặt ít nhất ${minRequiredAdvQuestions} câu mang "cognitiveLevel": "ADVANCED" tại PHẦN III (Trả lời ngắn), PHẦN II hoặc các câu cuối PHẦN I để tổng điểm mức VDC đạt khoảng ${targetAdvPts} điểm.`
+}
+- Các câu "ADVANCED" phải thực sự có tính phân hóa học sinh giỏi trong phạm vi SGK Toán ${normalizedGrade} KNTT (ví dụ: tìm GTLN/GTNN, chứng minh bất đẳng thức/chia hết nâng cao, giải bài toán thực tiễn tổng hợp nhiều bước, bài toán hình học có đường phụ hoặc cực trị hình học phù hợp ${normalizedGrade}).`
+          : `
+- Tỷ lệ Vận dụng cao = 0%: Không cần sinh câu "ADVANCED", phân bổ hoàn toàn vào 3 mức REMEMBER, UNDERSTAND, APPLY.`;
+
       matrixModeSection = `
 📊 CẤU TRÚC SỐ LƯỢNG CÂU HỎI THEO DẠNG VÀ THANG ĐIỂM CHI TIẾT:
 - Phần I (Trắc nghiệm 4 lựa chọn): ${questionCounts.part1_MCQSingle} câu (Mỗi câu ${questionCounts.part1_PointsPerQuestion ?? 0.25} điểm, Tổng = ${Math.round((questionCounts.part1_MCQSingle || 0) * (questionCounts.part1_PointsPerQuestion ?? 0.25) * 100) / 100}đ)
@@ -218,21 +268,22 @@ ${mandatoryQuestionsCountSection}
       const p3 = (questionCounts.part3_MCQShort || 0) * (questionCounts.part3_PointsPerQuestion ?? 0.25);
       const essayPool = Math.max(0, Math.round((10.0 - p1 - p2 - p3) * 100) / 100);
       const n = questionCounts.part4_Essay;
-      const advCount = questionCounts.part4_AdvancedCount !== undefined ? questionCounts.part4_AdvancedCount : Math.floor(n / 2);
-      const applyCount = n - advCount;
+      const advCount = configuredAdvInP4;
+      const applyCount = Math.max(0, n - advCount);
       const advPts = questionCounts.part4_AdvancedPoints !== undefined ? questionCounts.part4_AdvancedPoints : 1.0;
       const totalAdv = Math.min(essayPool, advCount * advPts);
       const remApply = essayPool - totalAdv;
       const applyPts = applyCount > 0 ? Math.round((remApply / applyCount) * 100) / 100 : 0;
-      return `+ Gồm ${applyCount} câu Vận dụng (APPLY) với mức điểm khoảng ${applyPts}đ/câu và ${advCount} câu Vận dụng cao (ADVANCED) với mức điểm khoảng ${advPts}đ/câu.
+      return `+ Gồm ${applyCount} câu Vận dụng ("cognitiveLevel": "APPLY") với mức điểm khoảng ${applyPts}đ/câu và ${advCount} câu Vận dụng cao ("cognitiveLevel": "ADVANCED") với mức điểm khoảng ${advPts}đ/câu.
     + TỔNG ĐIỂM TẤT CẢ CÁC CÂU TỰ LUẬN CỘNG LẠI PHẢI BẰNG CHÍNH XÁC ${essayPool} ĐIỂM (không được thiếu hay dư dù chỉ 0.25đ). Mỗi câu tự luận phải có trường "points" và các tiêu chí trong "rubric" phải có tổng điểm đúng bằng trường "points" của câu đó!`;
     })() : 'Không có phần Tự luận.'}
 
-🎯 TỶ LỆ MỨC ĐỘ NHẬN THỨC:
-- Nhận biết (REMEMBER): ${cognitiveRatio.remember}%
-- Thông hiểu (UNDERSTAND): ${cognitiveRatio.understand}%
-- Vận dụng (APPLY): ${cognitiveRatio.apply}%
-- Vận dụng cao (ADVANCED): ${cognitiveRatio.advanced}%
+🎯 TỶ LỆ MỨC ĐỘ NHẬN THỨC (BẮT BUỘC BÁM SÁT ĐỦ CẢ 4 MỨC):
+- Nhận biết ("cognitiveLevel": "REMEMBER"): ${remPct}% (~${targetRemPts} điểm)
+- Thông hiểu ("cognitiveLevel": "UNDERSTAND"): ${undPct}% (~${targetUndPts} điểm)
+- Vận dụng ("cognitiveLevel": "APPLY"): ${appPct}% (~${targetAppPts} điểm)
+- Vận dụng cao ("cognitiveLevel": "ADVANCED"): ${advPct}% (~${targetAdvPts} điểm)
+${vdcMandatoryDirective}
 
 ${mandatoryQuestionsCountSection}
 `;
@@ -258,7 +309,7 @@ ${(() => {
     return `
 📋 ĐỊNH DẠNG MA TRẬN & BẢN ĐẶC TẢ YÊU CẦU: CHUẨN CÔNG VĂN 7991/BGDĐT (16 CỘT - ĐỊNH DẠNG CHÍNH):
 - BẮT BUỘC chỉ sinh 1 khung ma trận và 1 bản đặc tả DUY NHẤT theo chuẩn 16 cột Công văn 7991/BGDĐT.
-- Các ô Biết (remember), Hiểu (understand), Vận dụng (apply) trong 4 phần (part1, part2, part3, part4) phải khớp chính xác 100% với mảng "questions".`;
+- LƯU Ý QUAN TRỌNG VỀ MỨC VẬN DỤNG CAO (VDC): Khung ma trận CV 7991 gộp chung cột Vận dụng ("apply") cho cả câu Vận dụng (APPLY) và Vận dụng cao (ADVANCED), NHƯNG trong mảng "questions" BẮT BUỘC phải giữ nguyên "cognitiveLevel": "ADVANCED" cho các câu Vận dụng cao (TUYỆT ĐỐI KHÔNG đổi "ADVANCED" thành "APPLY").`;
   } else if (mFmt === 'classic') {
     return `
 📋 ĐỊNH DẠNG MA TRẬN & BẢN ĐẶC TẢ YÊU CẦU: ĐỊNH DẠNG TRUYỀN THỐNG (5 CỘT YCCĐ):
@@ -406,7 +457,7 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
       "partTitle": "PHẦN III. Câu hỏi trắc nghiệm trả lời ngắn",
       "number": 1,
       "content": "Tìm số tự nhiên $x$ biết $2 \\cdot (x + 10) = 40$.",
-      "cognitiveLevel": "APPLY",
+      "cognitiveLevel": "${Number(cognitiveRatio?.advanced || 0) > 0 && p4Count === 0 ? 'ADVANCED' : 'APPLY'}",
       "points": 0.5,
       "topic": "Thứ tự thực hiện các phép tính",
       "competency": "Năng lực giải quyết vấn đề toán học",
@@ -420,7 +471,7 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
       "partTitle": "PHẦN IV. Tự luận",
       "number": 1,
       "content": "Một mảnh vườn hình chữ nhật có chiều dài $25\\text{ m}$, chiều rộng $18\\text{ m}$. Người ta làm một bồn hoa hình thoi ở chính giữa có độ dài hai đường chéo lần lượt là $12\\text{ m}$ và $8\\text{ m}$. Tính diện tích phần đất còn lại của mảnh vườn.",
-      "cognitiveLevel": "APPLY",
+      "cognitiveLevel": "${Number(cognitiveRatio?.advanced || 0) > 0 ? 'ADVANCED' : 'APPLY'}",
       "points": 1.5,
       "topic": "Chu vi và diện tích của một số tứ giác đã học",
       "competency": "Năng lực mô hình hoá toán học",
@@ -436,10 +487,11 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
   ]
 }
 
-🛑 QUY TẮC BẮT BUỘC VỀ SỐ LƯỢNG VÀ ĐÁP ÁN TRONG MẢNG "questions":
+🛑 QUY TẮC BẮT BUỘC VỀ SỐ LƯỢNG, MỨC ĐỘ NHẬN THỨC VÀ ĐÁP ÁN TRONG MẢNG "questions":
 1. Mảng "questions" PHẢI CHỨA ĐỦ 100% TẤT CẢ ${totalRequiredQuestions} CÂU HỎI (${p1Count} câu Phần I + ${p2Count} câu lớn Phần II + ${p3Count} câu Phần III + ${p4Count} câu Phần IV). TUYỆT ĐỐI KHÔNG CHỈ SINH 1 CÂU MỖI PHẦN!
-2. TẤT CẢ các câu hỏi trong mảng "questions" đều BẮT BUỘC có đáp án, biểu điểm và lời giải chi tiết.
-3. Đánh số lại thứ tự câu (number) bắt đầu từ 1 cho từng phần.
+2. Trường "cognitiveLevel" CHỈ dùng 4 giá trị chuẩn: "REMEMBER" (Nhận biết), "UNDERSTAND" (Thông hiểu), "APPLY" (Vận dụng), "ADVANCED" (Vận dụng cao).${Number(cognitiveRatio?.advanced || 0) > 0 ? ` Vì tỷ lệ Vận dụng cao là ${cognitiveRatio.advanced}%, BẮT BUỘC phải có câu hỏi mang "cognitiveLevel": "ADVANCED" đúng yêu cầu (KHÔNG được trả về 0 câu "ADVANCED").` : ''}
+3. TẤT CẢ các câu hỏi trong mảng "questions" đều BẮT BUỘC có đáp án, biểu điểm và lời giải chi tiết.
+4. Đánh số lại thứ tự câu (number) bắt đầu từ 1 cho từng phần.
 
 📐 QUY TẮC TRÌNH BÀY CÔNG THỨC TOÁN SGK KNTT & LATEX:
 1. BẮT BUỘC bọc TẤT CẢ công thức toán học, tập hợp, biến số, phép tính trong cặp dấu $...$.
