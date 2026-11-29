@@ -1184,10 +1184,32 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     });
   };
 
-  // Hàm cập nhật tỷ lệ %
+  // Hàm cập nhật tỷ lệ % (tự động đồng bộ số câu VDC ở Phần IV nếu đang có Tự luận)
   const updateRatio = (key: keyof CognitiveRatio, val: number) => {
     const newVal = Math.max(0, Math.min(100, val));
     setCognitiveRatio((prev) => ({ ...prev, [key]: newVal }));
+
+    if (key === 'advanced') {
+      setQuestionCounts((prev) => {
+        if (prev.part4_Essay <= 0) return prev;
+        const curAdv = prev.part4_AdvancedCount ?? Math.floor(prev.part4_Essay / 2);
+        if (newVal > 0 && curAdv === 0) {
+          return {
+            ...prev,
+            part4_AdvancedCount: 1,
+            part4_ApplyCount: Math.max(0, prev.part4_Essay - 1),
+          };
+        }
+        if (newVal === 0 && curAdv > 0) {
+          return {
+            ...prev,
+            part4_AdvancedCount: 0,
+            part4_ApplyCount: prev.part4_Essay,
+          };
+        }
+        return prev;
+      });
+    }
   };
 
   const totalPercentage =
@@ -3295,8 +3317,8 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
             {/* Vận dụng cao */}
             <div className="space-y-2">
               <div className="flex justify-between items-center text-sm font-semibold">
-                <span className="text-slate-800 dark:text-slate-200">Vận dụng cao</span>
-                <span className="text-teal-600 dark:text-teal-400 font-bold">{cognitiveRatio.advanced}%</span>
+                <span className="text-slate-800 dark:text-slate-200">Vận dụng cao (VDC)</span>
+                <span className="text-rose-600 dark:text-rose-400 font-bold">{cognitiveRatio.advanced}%</span>
               </div>
               <input
                 type="range"
@@ -3305,10 +3327,22 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                 step={5}
                 value={cognitiveRatio.advanced}
                 onChange={(e) => updateRatio('advanced', Number(e.target.value))}
-                className="w-full accent-teal-600 cursor-pointer"
+                className="w-full accent-rose-600 cursor-pointer"
               />
             </div>
           </div>
+
+          {!isCustomMatrixActive && cognitiveRatio.advanced > 0 && (
+            <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-900 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Đề xuất ra đảm bảo có câu <strong>Vận dụng cao [VDC]</strong> (~
+                {Math.round((totalPoints || 10) * (cognitiveRatio.advanced / 100) * 100) / 100}đ / {totalPoints}đ)
+                {questionCounts.part4_Essay > 0
+                  ? ` — ưu tiên ${Math.max(1, currentScores.advCount)} câu ở Phần IV Tự luận.`
+                  : ' — phân bổ vào Phần III (Trả lời ngắn) / câu cuối Trắc nghiệm.'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* 7. Chọn số mã đề */}
