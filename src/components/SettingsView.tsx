@@ -15,8 +15,8 @@ import {
   Check,
   Link2,
 } from 'lucide-react';
-import { AppSettings } from '../types';
-import { callGeminiApi, sanitizeApiKey } from '../services/geminiClient';
+import { AppSettings, ReasoningLevel } from '../types';
+import { callGeminiApi, formatModelDisplayName, normalizeSelectedModel, sanitizeApiKey } from '../services/geminiClient';
 import { KNTT_DEFAULT_DRIVE_LINKS, KNTT_DRIVE_LINK_ITEMS, normalizeTextbookUrl } from '../config/knttDriveLinks';
 
 interface SettingsViewProps {
@@ -27,32 +27,57 @@ interface SettingsViewProps {
 
 const GEMINI_MODELS = [
   {
-    id: 'gemini-3.1-flash-lite',
-    name: 'Gemini 3.1 Flash Lite (3.1 Lite)',
-    badge: 'Khuyên Dùng - Tốc Độ Nhanh Nhất (3 - 6 giây)',
+    id: 'auto-reasoning',
+    name: 'Tự động ưu tiên suy luận cao (Khuyên dùng)',
+    badge: 'Ưu Tiên Suy Luận Sâu → Tự Động Dự Phòng',
     badgeClass: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800',
-    description: 'Phản hồi siêu tốc, không bị nghẽn suy luận, tiết kiệm quota và tạo trọn gói đề thi chỉ trong vài giây.',
+    description: 'Luôn chạy mô hình suy luận sâu nhất (Gemini 4 Hydrogen XHIGH → HIGH) trước để tính toán chính xác và phân hóa tốt; chỉ chuyển sang Gemini 3.5 Flash Lite nếu bận hoặc vượt thời gian.',
   },
   {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    badge: 'Mô Hình Thông Minh Thế Hệ 3',
-    badgeClass: 'bg-cyan-100 dark:bg-cyan-950 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800',
-    description: 'Mô hình thế hệ 3 suy luận sâu sắc. Tích hợp cơ chế Smart Fallback: tự động chuyển sang 3.1 Flash Lite sau 18s nếu máy chủ phản hồi chậm hoặc quá tải.',
-  },
-  {
-    id: 'gemini-flash-latest',
-    name: 'Gemini Flash Latest',
-    badge: 'Bản Cập Nhật Mới',
-    badgeClass: 'bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800',
-    description: 'Phiên bản Flash cập nhật liên tục với hiệu năng cao và độ ổn định vượt trội.',
-  },
-  {
-    id: 'gemini-3.1-pro-preview',
-    name: 'Gemini 3.1 Pro Preview (3.1 Pro)',
-    badge: 'Chuyên Sâu - Đề Phân Hóa Cao',
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen (Chuyên Suy Luận Toán)',
+    badge: 'Độ Chính Xác & Phân Hóa Cao',
     badgeClass: 'bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800',
-    description: 'Mô hình chuyên sâu cho các bài toán phân hóa Vận dụng cao (VDC), bồi dưỡng học sinh giỏi và đề thi chuyên.',
+    description: 'Ưu tiên suy luận đa bước cho đề Toán THCS, bài toán Tự luận nhiều ý và câu Vận dụng cao (VDC). Vẫn có tự động dự phòng nếu máy chủ quá tải.',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash Lite (Suy Luận Nhanh)',
+    badge: 'Tốc Độ Cao & Tiết Kiệm Quota',
+    badgeClass: 'bg-cyan-100 dark:bg-cyan-950 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800',
+    description: 'Ưu tiên mô hình nhẹ tốc độ cao có bật suy luận chuẩn (HIGH); tự động chuyển sang Gemini 4 Hydrogen nếu cần.',
+  },
+];
+
+const REASONING_LEVELS: Array<{
+  id: ReasoningLevel;
+  label: string;
+  tag: string;
+  desc: string;
+}> = [
+  {
+    id: 'XHIGH',
+    label: 'Cực sâu (XHIGH)',
+    tag: 'Khuyên dùng',
+    desc: 'Suy luận tối đa cho bài toán khó, chứng minh hình học và câu phân hóa VDC.',
+  },
+  {
+    id: 'HIGH',
+    label: 'Cao (HIGH)',
+    tag: 'Chuẩn Toán',
+    desc: 'Cân bằng giữa độ chính xác toán học cao và thời gian sinh đề ổn định.',
+  },
+  {
+    id: 'MEDIUM',
+    label: 'Trung bình (MEDIUM)',
+    tag: 'Cân bằng',
+    desc: 'Tốc độ khá nhanh, phù hợp kiểm tra thường xuyên 15 phút.',
+  },
+  {
+    id: 'LOW',
+    label: 'Nhanh (LOW)',
+    tag: 'Tốc độ',
+    desc: 'Ưu tiên tốc độ phản hồi nhanh nhất, ít suy luận sâu.',
   },
 ];
 
@@ -65,7 +90,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [departmentName, setDepartmentName] = useState(settings.defaultDepartmentName || 'Sở Giáo dục và Đào tạo');
   const [teacherName, setTeacherName] = useState(settings.defaultTeacherName || 'Giáo viên');
   const [customApiKey, setCustomApiKey] = useState(settings.customApiKey || '');
-  const [selectedModel, setSelectedModel] = useState(settings.selectedModel || 'gemini-3.1-flash-lite');
+  const [selectedModel, setSelectedModel] = useState(normalizeSelectedModel(settings.selectedModel));
+  const [reasoningLevel, setReasoningLevel] = useState<ReasoningLevel>(settings.reasoningLevel || 'XHIGH');
   const [includeAuthorHeaderDocx, setIncludeAuthorHeaderDocx] = useState(
     settings.includeAuthorHeaderDocx !== false
   );
@@ -95,12 +121,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         prompt: 'Hãy trả lời ngắn: "Kết nối thành công API Gemini cho hệ thống ra đề thi."',
         customApiKey: cleanedKey,
         model: selectedModel,
+        reasoningLevel,
       });
 
       if (res && res.trim().length > 0) {
         setApiStatus({
           type: 'success',
-          message: `Kết nối thành công! Mô hình ${selectedModel} đã phản hồi xuất sắc.`,
+          message: `Kết nối thành công! Chế độ ${formatModelDisplayName(selectedModel)} (${reasoningLevel}) đã phản hồi tốt.`,
         });
       } else {
         setApiStatus({
@@ -132,6 +159,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       defaultTeacherName: teacherName.trim(),
       customApiKey: cleanedKey,
       selectedModel,
+      reasoningLevel,
       includeAuthorHeaderDocx,
       knttDriveLinks: cleanedDriveLinks,
     };
@@ -179,9 +207,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Model Selection */}
         <div className="space-y-3">
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-            Mô Hình AI Biên Soạn Đề
+            Chiến Lược Ưu Tiên Mô Hình AI Suy Luận Cao
           </label>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {GEMINI_MODELS.map((m) => {
               const isSelected = selectedModel === m.id;
               return (
@@ -194,12 +222,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-slate-900 dark:text-white">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-bold text-sm text-slate-900 dark:text-white leading-snug">
                       {m.name}
                     </span>
                     <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
                         isSelected
                           ? 'border-emerald-500 bg-emerald-500 text-white'
                           : 'border-slate-300 dark:border-slate-700'
@@ -215,6 +243,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {m.description}
                   </p>
                 </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Reasoning Depth Selector */}
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              Mức Độ Suy Luận Ưu Tiên (Reasoning Depth)
+            </label>
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+              Thứ tự tự động dự phòng:{' '}
+              {selectedModel === 'gemini-3.5-flash-lite'
+                ? '3.5 Flash Lite (HIGH) → 4 Hydrogen (HIGH) → 3.5 Flash Lite (LOW)'
+                : `4 Hydrogen (${reasoningLevel}) → 4 Hydrogen (HIGH/MEDIUM) → 3.5 Flash Lite (HIGH/LOW)`}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+            {REASONING_LEVELS.map((lvl) => {
+              const active = reasoningLevel === lvl.id;
+              return (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  onClick={() => setReasoningLevel(lvl.id)}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
+                    active
+                      ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/40 ring-2 ring-teal-500/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      {lvl.label}
+                    </span>
+                    {active && <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    {lvl.desc}
+                  </p>
+                </button>
               );
             })}
           </div>

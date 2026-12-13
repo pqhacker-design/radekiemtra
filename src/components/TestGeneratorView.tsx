@@ -37,15 +37,21 @@ import { ApiKeyInputModal, QuotaExceededModal } from './ApiModals';
 import { StorageEngine } from '../services/storageEngine';
 import {
   AppSettings,
+  CognitiveLevel,
   CognitiveRatio,
   CurriculumType,
+  EssayQuestionSpec,
   ExamMetadata,
   ExamMode,
   MatrixInputMode,
   QuestionCounts,
   SubjectType,
   SubjectConfig,
+  buildDefaultEssayDetails,
   calculateExamScores,
+  distributeScoreToQuarters,
+  formatSubPartLabels,
+  syncEssayDetails,
 } from '../types';
 import {
   KNTT_CURRICULUM_NAME,
@@ -771,9 +777,14 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     part3_MCQShort: 4,
     part3_PointsPerQuestion: 0.25,
     part4_Essay: 2,
+    part4_EssayDetails: [
+      { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+      { questionNumber: 2, points: 2.0, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+    ],
     part4_ApplyCount: 1,
+    part4_ApplyPoints: 2.0,
     part4_AdvancedCount: 1,
-    part4_AdvancedPoints: 1.0,
+    part4_AdvancedPoints: 2.0,
   });
 
   // 4. Tỷ lệ mức độ nhận thức (%)
@@ -790,6 +801,36 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
   const [matrixOutputFormat, setMatrixOutputFormat] = useState<'cv7991' | 'classic' | 'both'>('cv7991');
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Đồng bộ các trường tổng hợp phần IV (applyCount, advCount, advPoints) từ mảng part4_EssayDetails
+  const syncPart4MetaFromDetails = (prev: QuestionCounts, details: EssayQuestionSpec[]): QuestionCounts => {
+    const normalized = details.map((d, idx) => ({
+      questionNumber: idx + 1,
+      points: Math.max(0.25, Math.round((Number(d.points) || 0.5) * 100) / 100),
+      subPartsCount: Math.max(1, Math.min(8, Math.round(Number(d.subPartsCount) || 1))),
+      cognitiveLevel: (d.cognitiveLevel || 'APPLY') as CognitiveLevel,
+    }));
+    const advItems = normalized.filter((d) => d.cognitiveLevel === 'ADVANCED');
+    const nonAdvItems = normalized.filter((d) => d.cognitiveLevel !== 'ADVANCED');
+    const avgAdvPts =
+      advItems.length > 0
+        ? Math.round((advItems.reduce((s, d) => s + d.points, 0) / advItems.length) * 100) / 100
+        : prev.part4_AdvancedPoints ?? 1.0;
+    const avgApplyPts =
+      nonAdvItems.length > 0
+        ? Math.round((nonAdvItems.reduce((s, d) => s + d.points, 0) / nonAdvItems.length) * 100) / 100
+        : prev.part4_ApplyPoints ?? 1.0;
+
+    return {
+      ...prev,
+      part4_Essay: normalized.length,
+      part4_EssayDetails: normalized,
+      part4_ApplyCount: nonAdvItems.length,
+      part4_ApplyPoints: avgApplyPts,
+      part4_AdvancedCount: advItems.length,
+      part4_AdvancedPoints: avgAdvPts,
+    };
+  };
+
   // Hàm thay đổi bộ đếm (+)(-) cho Phần 1, 2, 3
   const updateCount = (key: keyof QuestionCounts, delta: number) => {
     setQuestionCounts((prev) => {
@@ -798,57 +839,74 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     });
   };
 
-  // Thay đổi số câu Tự luận tổng (Phần IV)
+  // Thay đổi số câu Tự luận tổng (Phần IV) kèm đồng bộ danh sách chi tiết từng câu
   const updateEssayCount = (delta: number) => {
     setQuestionCounts((prev) => {
-      const newEssay = Math.max(0, prev.part4_Essay + delta);
-      let apply = prev.part4_ApplyCount ?? Math.ceil(prev.part4_Essay / 2);
-      let adv = prev.part4_AdvancedCount ?? Math.floor(prev.part4_Essay / 2);
-
-      if (delta > 0) {
-        apply += 1;
-      } else if (delta < 0) {
-        if (apply + adv > newEssay) {
-          if (adv > 0) adv -= 1;
-          else if (apply > 0) apply -= 1;
-        }
-      }
-
-      return {
-        ...prev,
-        part4_Essay: newEssay,
-        part4_ApplyCount: apply,
-        part4_AdvancedCount: adv,
-      };
+      const newEssay = Math.max(0, Math.min(12, (prev.part4_Essay || 0) + delta));
+      const scores = calculateExamScores(prev);
+      const nextDetails = syncEssayDetails(
+        scores.essayDetails,
+        newEssay,
+        scores.essayPoolForTen,
+        prev.part4_AdvancedCount,
+        prev.part4_AdvancedPoints
+      );
+      return syncPart4MetaFromDetails(prev, nextDetails);
     });
   };
 
-  // Thay đổi số câu Vận dụng (VD) hoặc Vận dụng cao (VDC) trong Phần IV
-  const updateEssaySubCount = (type: 'apply' | 'adv', delta: number) => {
+  // Đặt trực tiếp số lượng câu hỏi Tự luận (0..12)
+  const setEssayCountExact = (targetCount: number) => {
+    const safeCount = Math.max(0, Math.min(12, Math.round(targetCount || 0)));
     setQuestionCounts((prev) => {
-      const total = prev.part4_Essay;
-      if (total <= 0) return prev;
+      const scores = calculateExamScores(prev);
+      const nextDetails = syncEssayDetails(
+        scores.essayDetails,
+        safeCount,
+        scores.essayPoolForTen,
+        prev.part4_AdvancedCount,
+        prev.part4_AdvancedPoints
+      );
+      return syncPart4MetaFromDetails(prev, nextDetails);
+    });
+  };
 
-      const currentApply = prev.part4_ApplyCount ?? Math.ceil(total / 2);
-      const currentAdv = prev.part4_AdvancedCount ?? Math.floor(total / 2);
+  // Cập nhật thông số riêng cho 1 câu Tự luận (điểm số riêng, số ý, mức độ nhận thức)
+  const updateEssayQuestionDetail = (
+    index: number,
+    patch: Partial<Pick<EssayQuestionSpec, 'points' | 'subPartsCount' | 'cognitiveLevel'>>
+  ) => {
+    setQuestionCounts((prev) => {
+      const scores = calculateExamScores(prev);
+      const nextDetails = scores.essayDetails.map((item, idx) =>
+        idx === index ? { ...item, ...patch } : item
+      );
+      return syncPart4MetaFromDetails(prev, nextDetails);
+    });
+  };
 
-      if (type === 'apply') {
-        const newApply = Math.max(0, Math.min(total, currentApply + delta));
-        const newAdv = total - newApply;
-        return {
-          ...prev,
-          part4_ApplyCount: newApply,
-          part4_AdvancedCount: newAdv,
-        };
-      } else {
-        const newAdv = Math.max(0, Math.min(total, currentAdv + delta));
-        const newApply = total - newAdv;
-        return {
-          ...prev,
-          part4_ApplyCount: newApply,
-          part4_AdvancedCount: newAdv,
-        };
-      }
+  // Xóa 1 câu Tự luận cụ thể theo vị trí
+  const removeEssayQuestionAt = (index: number) => {
+    setQuestionCounts((prev) => {
+      const scores = calculateExamScores(prev);
+      const nextDetails = scores.essayDetails.filter((_, idx) => idx !== index);
+      return syncPart4MetaFromDetails(prev, nextDetails);
+    });
+  };
+
+  // Chia đều quỹ điểm còn lại (10 - tổng Trắc nghiệm) cho tất cả các câu Tự luận theo bước 0.25đ
+  const handleDistributeEssayPool = () => {
+    setQuestionCounts((prev) => {
+      const scores = calculateExamScores(prev);
+      const count = prev.part4_Essay || 0;
+      if (count <= 0) return prev;
+      const pool = Math.max(0.25 * count, scores.essayPoolForTen);
+      const distributedPts = distributeScoreToQuarters(pool, count);
+      const nextDetails = scores.essayDetails.map((item, idx) => ({
+        ...item,
+        points: distributedPts[idx] ?? item.points,
+      }));
+      return syncPart4MetaFromDetails(prev, nextDetails);
     });
   };
 
@@ -936,6 +994,10 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
           part3_MCQShort: 4,
           part3_PointsPerQuestion: 0.25,
           part4_Essay: 2,
+          part4_EssayDetails: [
+            { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 2, points: 2.0, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+          ],
           part4_ApplyCount: 1,
           part4_ApplyPoints: 2.0,
           part4_AdvancedCount: 1,
@@ -951,6 +1013,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
           part3_MCQShort: 8,
           part3_PointsPerQuestion: 0.25,
           part4_Essay: 0,
+          part4_EssayDetails: [],
           part4_ApplyCount: 0,
           part4_ApplyPoints: 0,
           part4_AdvancedCount: 0,
@@ -966,11 +1029,26 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
           part3_MCQShort: 0,
           part3_PointsPerQuestion: 0.25,
           part4_Essay: 5,
-          part4_ApplyCount: 3,
-          part4_ApplyPoints: 2.0,
-          part4_AdvancedCount: 2,
-          part4_AdvancedPoints: 2.0,
+          part4_EssayDetails: [
+            { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'UNDERSTAND' },
+            { questionNumber: 2, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 3, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 4, points: 2.5, subPartsCount: 3, cognitiveLevel: 'APPLY' },
+            { questionNumber: 5, points: 1.5, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+          ],
+          part4_ApplyCount: 4,
+          part4_ApplyPoints: 2.13,
+          part4_AdvancedCount: 1,
+          part4_AdvancedPoints: 1.5,
         };
+      } else if ((qc.part4_Essay || 0) > 0 && (!qc.part4_EssayDetails || qc.part4_EssayDetails.length === 0)) {
+        const tmpScores = calculateExamScores(qc);
+        qc.part4_EssayDetails = buildDefaultEssayDetails(
+          qc.part4_Essay,
+          tmpScores.essayPoolForTen,
+          qc.part4_AdvancedCount,
+          qc.part4_AdvancedPoints
+        );
       }
       setQuestionCounts(qc);
     }
@@ -1044,6 +1122,10 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       part3_MCQShort: 4,
       part3_PointsPerQuestion: 0.25,
       part4_Essay: 2,
+      part4_EssayDetails: [
+        { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+        { questionNumber: 2, points: 2.0, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+      ],
       part4_ApplyCount: 1,
       part4_ApplyPoints: 2.0,
       part4_AdvancedCount: 1,
@@ -1142,37 +1224,45 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       const p3Count = prev.part3_MCQShort || 0;
       const p4Count = prev.part4_Essay || 0;
 
-      const p1Pts = 0.25;
-      const p2Pts = 1.0;
-      const p3Pts = 0.25;
+      const p1Pts = prev.part1_PointsPerQuestion ?? 0.25;
+      const p2Pts = prev.part2_PointsPerQuestion ?? 1.0;
+      const p3Pts = prev.part3_PointsPerQuestion ?? 0.25;
 
       const mcqScore = p1Count * p1Pts + p2Count * p2Pts + p3Count * p3Pts;
 
       if (p4Count > 0) {
-        let remainingP4 = 10.0 - mcqScore;
-        if (remainingP4 < 0) remainingP4 = 2.0;
+        let remainingP4 = Math.round((10.0 - mcqScore) * 100) / 100;
+        let resolvedP1Pts = p1Pts;
+        let resolvedP2Pts = p2Pts;
+        let resolvedP3Pts = p3Pts;
 
-        let applyCount = prev.part4_ApplyCount ?? Math.ceil(p4Count / 2);
-        let advCount = p4Count - applyCount;
-        if (applyCount < 0 || advCount < 0) {
-          advCount = Math.floor(p4Count / 2);
-          applyCount = p4Count - advCount;
+        if (remainingP4 < 0.25 * p4Count) {
+          resolvedP1Pts = 0.25;
+          resolvedP2Pts = 1.0;
+          resolvedP3Pts = 0.25;
+          remainingP4 = Math.max(
+            0.25 * p4Count,
+            Math.round((10.0 - (p1Count * resolvedP1Pts + p2Count * resolvedP2Pts + p3Count * resolvedP3Pts)) * 100) / 100
+          );
         }
 
-        let advPts = prev.part4_AdvancedPoints ?? 1.0;
-        if (advCount * advPts >= remainingP4 && advCount > 0) {
-          advPts = 1.0;
-        }
+        const existingScores = calculateExamScores(prev);
+        const distributedPts = distributeScoreToQuarters(remainingP4, p4Count);
+        const updatedDetails = existingScores.essayDetails.map((item, idx) => ({
+          ...item,
+          questionNumber: idx + 1,
+          points: distributedPts[idx] ?? item.points,
+        }));
 
-        return {
-          ...prev,
-          part1_PointsPerQuestion: p1Pts,
-          part2_PointsPerQuestion: p2Pts,
-          part3_PointsPerQuestion: p3Pts,
-          part4_ApplyCount: applyCount,
-          part4_AdvancedCount: advCount,
-          part4_AdvancedPoints: advPts,
-        };
+        return syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_PointsPerQuestion: resolvedP1Pts,
+            part2_PointsPerQuestion: resolvedP2Pts,
+            part3_PointsPerQuestion: resolvedP3Pts,
+          },
+          updatedDetails
+        );
       } else {
         return {
           ...prev,
@@ -1184,7 +1274,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     });
   };
 
-  // Hàm cập nhật tỷ lệ % (tự động đồng bộ số câu VDC ở Phần IV nếu đang có Tự luận)
+  // Hàm cập nhật tỷ lệ % (tự động đồng bộ câu VDC trong part4_EssayDetails nếu đang có Tự luận)
   const updateRatio = (key: keyof CognitiveRatio, val: number) => {
     const newVal = Math.max(0, Math.min(100, val));
     setCognitiveRatio((prev) => ({ ...prev, [key]: newVal }));
@@ -1192,20 +1282,22 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     if (key === 'advanced') {
       setQuestionCounts((prev) => {
         if (prev.part4_Essay <= 0) return prev;
-        const curAdv = prev.part4_AdvancedCount ?? Math.floor(prev.part4_Essay / 2);
-        if (newVal > 0 && curAdv === 0) {
-          return {
-            ...prev,
-            part4_AdvancedCount: 1,
-            part4_ApplyCount: Math.max(0, prev.part4_Essay - 1),
+        const scores = calculateExamScores(prev);
+        const details = [...scores.essayDetails];
+        const curAdv = details.filter((d) => d.cognitiveLevel === 'ADVANCED').length;
+
+        if (newVal > 0 && curAdv === 0 && details.length > 0) {
+          details[details.length - 1] = {
+            ...details[details.length - 1],
+            cognitiveLevel: 'ADVANCED',
           };
+          return syncPart4MetaFromDetails(prev, details);
         }
         if (newVal === 0 && curAdv > 0) {
-          return {
-            ...prev,
-            part4_AdvancedCount: 0,
-            part4_ApplyCount: prev.part4_Essay,
-          };
+          const demoted = details.map((d) =>
+            d.cognitiveLevel === 'ADVANCED' ? { ...d, cognitiveLevel: 'APPLY' as CognitiveLevel } : d
+          );
+          return syncPart4MetaFromDetails(prev, demoted);
         }
         return prev;
       });
@@ -1226,9 +1318,14 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
         part1_PointsPerQuestion: 0.25,
         part2_MCQTrueFalse: 2,
         part2_PointsPerQuestion: 1.0,
+        part2_TFStatementsPerQuestion: 4,
         part3_MCQShort: 4,
         part3_PointsPerQuestion: 0.25,
         part4_Essay: 2,
+        part4_EssayDetails: [
+          { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+          { questionNumber: 2, points: 2.0, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+        ],
         part4_ApplyCount: 1,
         part4_ApplyPoints: 2.0,
         part4_AdvancedCount: 1,
@@ -1240,13 +1337,15 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
         part1_PointsPerQuestion: 0.25,
         part2_MCQTrueFalse: 3,
         part2_PointsPerQuestion: 1.0,
+        part2_TFStatementsPerQuestion: 4,
         part3_MCQShort: 8,
         part3_PointsPerQuestion: 0.25,
         part4_Essay: 0,
+        part4_EssayDetails: [],
         part4_ApplyCount: 0,
-        part4_ApplyPoints: 2.0,
+        part4_ApplyPoints: 0,
         part4_AdvancedCount: 0,
-        part4_AdvancedPoints: 2.0,
+        part4_AdvancedPoints: 0,
       });
     } else if (mode === 'ESSAY_ONLY') {
       setQuestionCounts({
@@ -1254,13 +1353,21 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
         part1_PointsPerQuestion: 0.25,
         part2_MCQTrueFalse: 0,
         part2_PointsPerQuestion: 1.0,
+        part2_TFStatementsPerQuestion: 4,
         part3_MCQShort: 0,
         part3_PointsPerQuestion: 0.25,
         part4_Essay: 5,
-        part4_ApplyCount: 3,
-        part4_ApplyPoints: 2.0,
-        part4_AdvancedCount: 2,
-        part4_AdvancedPoints: 2.0,
+        part4_EssayDetails: [
+          { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'UNDERSTAND' },
+          { questionNumber: 2, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+          { questionNumber: 3, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+          { questionNumber: 4, points: 2.5, subPartsCount: 3, cognitiveLevel: 'APPLY' },
+          { questionNumber: 5, points: 1.5, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+        ],
+        part4_ApplyCount: 4,
+        part4_ApplyPoints: 2.13,
+        part4_AdvancedCount: 1,
+        part4_AdvancedPoints: 1.5,
       });
     }
   };
@@ -3118,106 +3225,63 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                       Câu hỏi Tự luận
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Kèm Rubric chấm chi tiết
+                      Gán điểm riêng &amp; số ý từng câu ở bảng bên dưới
                     </p>
                   </div>
 
                   {questionCounts.part4_Essay > 0 && (
-                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700/70 text-xs space-y-2">
-                      {/* Vận dụng (VD) */}
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-medium text-slate-700 dark:text-slate-300 shrink-0">
-                          câu VD:
-                        </span>
-                        <div className="flex items-center space-x-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => updateEssaySubCount('apply', -1)}
-                            className="w-5 h-5 rounded bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs"
-                          >
-                            -
-                          </button>
-                          <span className="font-extrabold text-teal-700 dark:text-teal-400 w-3.5 text-center">
-                            {currentScores.applyCount}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateEssaySubCount('apply', 1)}
-                            className="w-5 h-5 rounded bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs"
-                          >
-                            +
-                          </button>
-                        </div>
-                        <span className="px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-bold text-[10px] border border-teal-200/80 dark:border-teal-800 shrink-0">
-                          {currentScores.applyCount > 0
-                            ? `Quỹ: ${currentScores.remainingForApply}đ`
-                            : '0đ'}
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700/70 text-[11px] space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">Tổng số ý:</span>
+                        <span className="font-extrabold text-teal-700 dark:text-teal-300">
+                          {currentScores.essayDetails.reduce((s, d) => s + (d.subPartsCount || 1), 0)} ý
                         </span>
                       </div>
-
-                      {/* Vận dụng cao (VDC) */}
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-medium text-slate-700 dark:text-slate-300 shrink-0">
-                          câu VDC:
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">Phân bổ mức:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                          {currentScores.applyCount} VD/Khác • {currentScores.advCount} VDC
                         </span>
-                        <div className="flex items-center space-x-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => updateEssaySubCount('adv', -1)}
-                            className="w-5 h-5 rounded bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs"
-                          >
-                            -
-                          </button>
-                          <span className="font-extrabold text-teal-700 dark:text-teal-400 w-3.5 text-center">
-                            {currentScores.advCount}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateEssaySubCount('adv', 1)}
-                            className="w-5 h-5 rounded bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs"
-                          >
-                            +
-                          </button>
-                        </div>
-                        <select
-                          value={questionCounts.part4_AdvancedPoints ?? 2.0}
-                          onChange={(e) =>
-                            setQuestionCounts((prev) => ({
-                              ...prev,
-                              part4_AdvancedPoints: Number(e.target.value),
-                            }))
-                          }
-                          className="px-1.5 py-0.5 rounded border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 text-[11px] font-bold focus:outline-none cursor-pointer"
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">Quỹ đạt 10đ:</span>
+                        <span
+                          className={`font-extrabold ${
+                            Math.abs(currentScores.part4Score - currentScores.essayPoolForTen) < 0.01
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }`}
                         >
-                          <option value={0.5}>0.50đ/câu</option>
-                          <option value={1.0}>1.00đ/câu</option>
-                          <option value={1.5}>1.50đ/câu</option>
-                          <option value={2.0}>2.00đ/câu</option>
-                          <option value={2.5}>2.50đ/câu</option>
-                          <option value={3.0}>3.00đ/câu</option>
-                          <option value={3.5}>3.50đ/câu</option>
-                          <option value={4.0}>4.00đ/câu</option>
-                        </select>
+                          {currentScores.part4Score}đ / {currentScores.essayPoolForTen}đ
+                        </span>
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="flex items-center justify-center space-x-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/80">
+                <div className="flex items-center justify-center space-x-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-700/80">
                   <button
                     type="button"
                     onClick={() => updateEssayCount(-1)}
-                    className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 active:scale-95 transition-all"
+                    className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 active:scale-95 transition-all cursor-pointer"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <span className="text-base font-black text-slate-900 dark:text-white min-w-[3.5rem] text-center">
-                    {questionCounts.part4_Essay} câu
-                  </span>
+                  <div className="flex items-center space-x-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={12}
+                      value={questionCounts.part4_Essay}
+                      onChange={(e) => setEssayCountExact(Number(e.target.value))}
+                      className="w-11 text-center text-base font-black text-slate-900 dark:text-white bg-transparent border-b border-slate-300 dark:border-slate-600 focus:border-teal-500 focus:outline-none"
+                    />
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-400">câu</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => updateEssayCount(1)}
-                    className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center hover:bg-teal-700 active:scale-95 transition-all shadow-xs shadow-teal-600/20"
+                    className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center hover:bg-teal-700 active:scale-95 transition-all shadow-xs shadow-teal-600/20 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -3225,6 +3289,186 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Bảng cấu hình chi tiết từng câu Tự luận (Điểm số riêng + Số ý + Mức độ nhận thức) */}
+          {examMode !== 'MCQ_ONLY' && questionCounts.part4_Essay > 0 && (
+            <div className="mt-2 p-4 sm:p-5 rounded-2xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/35 dark:bg-slate-800/40 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-200/60 dark:border-slate-700/80 pb-3">
+                <div>
+                  <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center space-x-2">
+                    <Layers className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                    <span>Cấu Hình Chi Tiết Từng Câu Tự Luận (Phần IV)</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                    Chọn điểm số riêng, số lượng ý (a, b, c...) và mức độ nhận thức cho từng câu tự luận. AI sẽ ra đề và chia thang điểm Rubric khớp chính xác.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+                      Math.abs(currentScores.part4Score - currentScores.essayPoolForTen) < 0.01
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                    }`}
+                  >
+                    Tổng Phần IV: {currentScores.part4Score}đ / Quỹ {currentScores.essayPoolForTen}đ
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={handleDistributeEssayPool}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-300 border border-teal-300 dark:border-teal-700 text-xs font-bold transition-colors cursor-pointer flex items-center space-x-1"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    <span>Chia đều quỹ điểm</span>
+                  </button>
+
+                  {questionCounts.part4_Essay < 12 && (
+                    <button
+                      type="button"
+                      onClick={() => updateEssayCount(1)}
+                      className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center space-x-1 shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Thêm câu tự luận</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {currentScores.essayDetails.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/80 shadow-2xs space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center space-x-2">
+                        <span className="text-xs font-black px-2 py-0.5 rounded-md bg-teal-600 text-white">
+                          Câu {idx + 1}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          {formatSubPartLabels(item.subPartsCount)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5">
+                        <span className="text-xs font-black text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 px-2 py-0.5 rounded-md border border-teal-200/80 dark:border-teal-800">
+                          {item.points.toFixed(2).replace(/\.00$/, '.0')}đ
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeEssayQuestionAt(idx)}
+                          title="Xóa câu tự luận này"
+                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {/* Điểm số riêng */}
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Điểm số riêng
+                        </label>
+                        <div className="flex items-center space-x-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateEssayQuestionDetail(idx, {
+                                points: Math.max(0.25, Math.round((item.points - 0.25) * 100) / 100),
+                              })
+                            }
+                            className="w-7 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center font-bold cursor-pointer shrink-0"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={0.25}
+                            max={10}
+                            step={0.25}
+                            value={item.points}
+                            onChange={(e) => {
+                              const parsed = parseFloat(e.target.value);
+                              if (!Number.isNaN(parsed) && parsed > 0) {
+                                updateEssayQuestionDetail(idx, {
+                                  points: Math.min(10, Math.max(0.25, Math.round(parsed * 100) / 100)),
+                                });
+                              }
+                            }}
+                            className="w-full h-8 px-1.5 text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-extrabold text-slate-900 dark:text-white focus:border-teal-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateEssayQuestionDetail(idx, {
+                                points: Math.min(10, Math.round((item.points + 0.25) * 100) / 100),
+                              })
+                            }
+                            className="w-7 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center font-bold cursor-pointer shrink-0"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Số ý cho câu hỏi */}
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Số ý câu hỏi
+                        </label>
+                        <select
+                          value={item.subPartsCount}
+                          onChange={(e) =>
+                            updateEssayQuestionDetail(idx, {
+                              subPartsCount: Number(e.target.value),
+                            })
+                          }
+                          className="w-full h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white focus:border-teal-500 focus:outline-none cursor-pointer"
+                        >
+                          <option value={1}>1 ý (câu đơn)</option>
+                          <option value={2}>2 ý (a, b)</option>
+                          <option value={3}>3 ý (a, b, c)</option>
+                          <option value={4}>4 ý (a, b, c, d)</option>
+                          <option value={5}>5 ý (a–e)</option>
+                          <option value={6}>6 ý (a–f)</option>
+                        </select>
+                      </div>
+
+                      {/* Mức độ nhận thức */}
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Mức độ
+                        </label>
+                        <select
+                          value={item.cognitiveLevel || 'APPLY'}
+                          onChange={(e) =>
+                            updateEssayQuestionDetail(idx, {
+                              cognitiveLevel: e.target.value as CognitiveLevel,
+                            })
+                          }
+                          className={`w-full h-8 px-2 rounded-lg border text-xs font-bold focus:outline-none cursor-pointer ${
+                            item.cognitiveLevel === 'ADVANCED'
+                              ? 'border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          <option value="REMEMBER">Nhận biết (NB)</option>
+                          <option value="UNDERSTAND">Thông hiểu (TH)</option>
+                          <option value="APPLY">Vận dụng (VD)</option>
+                          <option value="ADVANCED">Vận dụng cao (VDC)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 6. Mức độ nhận thức (Thanh kéo %) */}

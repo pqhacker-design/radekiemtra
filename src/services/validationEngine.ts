@@ -256,7 +256,16 @@ export class ValidationEngine {
       else if (partType === 'PART3') num = p3Num++;
       else if (partType === 'PART4') num = p4Num++;
 
-      const normalizedCogLevel = normalizeCognitiveLevel(q.cognitiveLevel);
+      const configuredEssayDetails =
+        !hasCustomMatrix && Array.isArray(metadata.questionCounts.part4_EssayDetails)
+          ? metadata.questionCounts.part4_EssayDetails
+          : [];
+      const matchingEssayDetail = partType === 'PART4' ? configuredEssayDetails[num - 1] : undefined;
+
+      const normalizedCogLevel =
+        matchingEssayDetail?.cognitiveLevel
+          ? normalizeCognitiveLevel(matchingEssayDetail.cognitiveLevel)
+          : normalizeCognitiveLevel(q.cognitiveLevel);
 
       let calculatedPoint = 0.25;
       if (hasCustomMatrix && typeof q.points === 'number' && q.points > 0) {
@@ -268,11 +277,15 @@ export class ValidationEngine {
       } else if (partType === 'PART3') {
         calculatedPoint = metadata.questionCounts.part3_PointsPerQuestion ?? (typeof q.points === 'number' && q.points > 0 ? q.points : 0.5);
       } else if (partType === 'PART4') {
-        calculatedPoint = typeof q.points === 'number' && q.points > 0
-          ? q.points
-          : (normalizedCogLevel === 'ADVANCED'
-              ? metadata.questionCounts.part4_AdvancedPoints ?? 1.0
-              : 1.0);
+        if (matchingEssayDetail && matchingEssayDetail.points > 0) {
+          calculatedPoint = Math.round(matchingEssayDetail.points * 100) / 100;
+        } else {
+          calculatedPoint = typeof q.points === 'number' && q.points > 0
+            ? q.points
+            : (normalizedCogLevel === 'ADVANCED'
+                ? metadata.questionCounts.part4_AdvancedPoints ?? 1.0
+                : 1.0);
+        }
       }
 
       // Tìm kiếm nội dung câu hỏi từ mọi trường có thể (tránh lỗi lấy số thứ tự 0, 1)
@@ -501,7 +514,7 @@ export class ValidationEngine {
       }
     }
 
-    // 1b. ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI VÀ PHẦN TỰ LUẬN CHÍNH XÁC 10.0 ĐIỂM
+    // 1b. ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI VÀ PHẦN TỰ LUẬN CHÍNH XÁC 10.0 ĐIỂM (ƯU TIÊN ĐIỂM RIÊNG TỪNG CÂU TỰ LUẬN)
     if (part4List.length > 0) {
       const p1Sum = repairedQuestions
         .filter((q) => q.partType === 'PART1')
@@ -514,47 +527,66 @@ export class ValidationEngine {
         .reduce((sum, q) => sum + (q.points || 0), 0);
 
       const targetP4Total = Math.max(0, Math.round((10.0 - (p1Sum + p2Sum + p3Sum)) * 100) / 100);
-      const currentP4Sum = part4List.reduce((sum, q) => sum + (q.points || 0), 0);
+      const configuredDetails =
+        !hasCustomMatrix && Array.isArray(metadata.questionCounts.part4_EssayDetails)
+          ? metadata.questionCounts.part4_EssayDetails
+          : [];
 
-      // Nếu tổng điểm phần tự luận bị lệch so với 10.0 điểm, tự động cân bằng chính xác
-      if (Math.abs(currentP4Sum - targetP4Total) > 0.01) {
-        const examScoreConfig = calculateExamScores(metadata.questionCounts);
-        const configuredAdvPoints = metadata.questionCounts.part4_AdvancedPoints ?? examScoreConfig.advPts;
-        const configuredApplyPoints = examScoreConfig.applyPts;
+      // Nếu giáo viên đã gán điểm riêng từng câu khớp với quỹ điểm Phần IV, giữ chính xác điểm từng câu
+      const configuredSum = configuredDetails
+        .slice(0, part4List.length)
+        .reduce((s, d) => s + (Number(d.points) || 0), 0);
 
-        let accumulated = 0;
+      if (
+        configuredDetails.length >= part4List.length &&
+        Math.abs(configuredSum - targetP4Total) <= 0.01
+      ) {
         part4List.forEach((q, idx) => {
-          if (idx === part4List.length - 1) {
-            // Câu cuối cùng bù trừ để tổng đạt chính xác targetP4Total
-            const finalPts = Math.max(0.25, Math.round((targetP4Total - accumulated) * 100) / 100);
-            q.points = finalPts;
-          } else {
-            const isAdv = q.cognitiveLevel === 'ADVANCED' || (q.cognitiveLevel as any) === 'VDC';
-            const defaultPt = isAdv ? configuredAdvPoints : configuredApplyPoints;
-            const assignedPt = Math.max(0.25, Math.round((defaultPt || (targetP4Total / part4List.length)) * 100) / 100);
-            q.points = assignedPt;
-            accumulated += assignedPt;
-          }
-
-          // Cân bằng lại rubric của câu tự luận nếu có để khớp với points của câu
-          if (Array.isArray(q.rubric) && q.rubric.length > 0) {
-            const currentRubricSum = q.rubric.reduce((s, r) => s + (Number(r.points) || 0), 0);
-            if (currentRubricSum > 0 && Math.abs(currentRubricSum - q.points) > 0.01) {
-              const ratio = q.points / currentRubricSum;
-              let rAccum = 0;
-              q.rubric.forEach((r, rIdx) => {
-                if (rIdx === q.rubric!.length - 1) {
-                  r.points = Math.round((q.points! - rAccum) * 100) / 100;
-                } else {
-                  const p = Math.round((Number(r.points) * ratio) * 100) / 100;
-                  r.points = p;
-                  rAccum += p;
-                }
-              });
-            }
-          }
+          q.points = Math.round((Number(configuredDetails[idx].points) || q.points || 1.0) * 100) / 100;
         });
+      } else {
+        const currentP4Sum = part4List.reduce((sum, q) => sum + (q.points || 0), 0);
+        if (Math.abs(currentP4Sum - targetP4Total) > 0.01) {
+          const examScoreConfig = calculateExamScores(metadata.questionCounts);
+          const configuredAdvPoints = metadata.questionCounts.part4_AdvancedPoints ?? examScoreConfig.advPts;
+          const configuredApplyPoints = examScoreConfig.applyPts;
+
+          let accumulated = 0;
+          part4List.forEach((q, idx) => {
+            if (idx === part4List.length - 1) {
+              const finalPts = Math.max(0.25, Math.round((targetP4Total - accumulated) * 100) / 100);
+              q.points = finalPts;
+            } else {
+              const customDetailPt = configuredDetails[idx]?.points;
+              const isAdv = q.cognitiveLevel === 'ADVANCED' || (q.cognitiveLevel as any) === 'VDC';
+              const defaultPt = customDetailPt ?? (isAdv ? configuredAdvPoints : configuredApplyPoints);
+              const assignedPt = Math.max(0.25, Math.round((defaultPt || (targetP4Total / part4List.length)) * 100) / 100);
+              q.points = assignedPt;
+              accumulated += assignedPt;
+            }
+          });
+        }
       }
+
+      // Luôn cân bằng lại rubric từng câu tự luận cho khớp tuyệt đối với trường points của câu đó
+      part4List.forEach((q) => {
+        if (Array.isArray(q.rubric) && q.rubric.length > 0) {
+          const currentRubricSum = q.rubric.reduce((s, r) => s + (Number(r.points) || 0), 0);
+          if (currentRubricSum > 0 && Math.abs(currentRubricSum - q.points) > 0.01) {
+            const ratio = q.points / currentRubricSum;
+            let rAccum = 0;
+            q.rubric.forEach((r, rIdx) => {
+              if (rIdx === q.rubric!.length - 1) {
+                r.points = Math.max(0.1, Math.round((q.points! - rAccum) * 100) / 100);
+              } else {
+                const p = Math.max(0.1, Math.round((Number(r.points) * ratio) * 100) / 100);
+                r.points = p;
+                rAccum += p;
+              }
+            });
+          }
+        }
+      });
     }
 
     // 2. KHỞI TẠO VÀ CHUẨN HÓA CÁC ĐƠN VỊ KIẾN THỨC CHO MA TRẬN & BẢN ĐẶC TẢ

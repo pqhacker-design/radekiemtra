@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 function formatApiError(err: any): { statusCode: number; message: string } {
   let rawStr = '';
@@ -68,18 +68,104 @@ function formatApiError(err: any): { statusCode: number; message: string } {
   };
 }
 
+interface ReasoningCandidate {
+  model: string;
+  thinkingLevel: ThinkingLevel;
+  label: string;
+  timeoutMs: number;
+}
+
 export function formatModelDisplayName(model: string): string {
-  if (model.includes('3.8-flash')) return 'Gemini 3.8 Flash';
-  if (model.includes('3.1-flash-lite')) return 'Gemini 3.1 Flash Lite';
-  if (model.includes('flash-latest')) return 'Gemini Flash Latest';
-  if (model.includes('3.1-pro')) return 'Gemini 3.1 Pro';
+  if (model === 'auto-reasoning') return 'Tự động ưu tiên suy luận cao';
+  if (model === 'gemini-4-hydrogen') return 'Gemini 4 Hydrogen';
+  if (model === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash Lite';
   return model;
 }
 
-function getModelTimeoutMs(modelName: string): number {
-  if (modelName.includes('3.8-flash')) return 18000; // 18s max for 3.8 flash so it does not hang
-  if (modelName.includes('3.1-pro')) return 25000;
-  return 30000; // 30s for 3.1 flash lite / flash latest
+function normalizeThinkingLevel(raw?: string): 'XHIGH' | 'HIGH' | 'MEDIUM' | 'LOW' {
+  const upper = String(raw || '').toUpperCase().trim();
+  if (upper === 'LOW' || upper === 'MEDIUM' || upper === 'HIGH' || upper === 'XHIGH') {
+    return upper;
+  }
+  return 'XHIGH';
+}
+
+function toSdkThinkingLevel(level: 'XHIGH' | 'HIGH' | 'MEDIUM' | 'LOW', model: string): ThinkingLevel {
+  // gemini-3.5-flash-lite không hỗ trợ XHIGH -> tự hạ xuống HIGH
+  if (model === 'gemini-3.5-flash-lite' && level === 'XHIGH') {
+    return ThinkingLevel.HIGH;
+  }
+  if (level === 'XHIGH') return ThinkingLevel.XHIGH;
+  if (level === 'HIGH') return ThinkingLevel.HIGH;
+  if (level === 'MEDIUM') return ThinkingLevel.MEDIUM;
+  return ThinkingLevel.LOW;
+}
+
+function reasoningLevelVi(level: ThinkingLevel): string {
+  if (level === ThinkingLevel.XHIGH) return 'Suy luận cực sâu (XHIGH)';
+  if (level === ThinkingLevel.HIGH) return 'Suy luận cao (HIGH)';
+  if (level === ThinkingLevel.MEDIUM) return 'Suy luận cân bằng (MEDIUM)';
+  return 'Tốc độ nhanh (LOW)';
+}
+
+function getTimeoutForTier(model: string, level: ThinkingLevel): number {
+  if (model === 'gemini-4-hydrogen') {
+    if (level === ThinkingLevel.XHIGH) return 75000;
+    if (level === ThinkingLevel.HIGH) return 55000;
+    if (level === ThinkingLevel.MEDIUM) return 45000;
+    return 35000;
+  }
+  if (level === ThinkingLevel.HIGH) return 45000;
+  return 35000;
+}
+
+/**
+ * Xây dựng chuỗi ứng viên AI ưu tiên mô hình suy luận sâu trước,
+ * chỉ tự động hạ bậc hoặc chuyển mô hình dự phòng khi gặp lỗi / bận / quá thời gian.
+ */
+function buildReasoningCandidateChain(
+  requestedModelRaw?: string,
+  preferredReasoningRaw?: string
+): ReasoningCandidate[] {
+  const requested = typeof requestedModelRaw === 'string' ? requestedModelRaw.trim() : '';
+  const prefLevel = normalizeThinkingLevel(preferredReasoningRaw);
+
+  // Chuẩn hóa các mã mô hình cũ hoặc không hợp lệ về chế độ tự động ưu tiên suy luận cao
+  const isValidDirectModel =
+    requested === 'gemini-4-hydrogen' || requested === 'gemini-3.5-flash-lite';
+  const mode = isValidDirectModel ? requested : 'auto-reasoning';
+
+  const chain: ReasoningCandidate[] = [];
+  const pushUnique = (model: string, level: ThinkingLevel) => {
+    if (!chain.some((c) => c.model === model && c.thinkingLevel === level)) {
+      chain.push({
+        model,
+        thinkingLevel: level,
+        label: `${formatModelDisplayName(model)} • ${reasoningLevelVi(level)}`,
+        timeoutMs: getTimeoutForTier(model, level),
+      });
+    }
+  };
+
+  if (mode === 'gemini-3.5-flash-lite') {
+    const primaryLvl = toSdkThinkingLevel(prefLevel, 'gemini-3.5-flash-lite');
+    pushUnique('gemini-3.5-flash-lite', primaryLvl);
+    pushUnique('gemini-3.5-flash-lite', ThinkingLevel.HIGH);
+    pushUnique('gemini-4-hydrogen', ThinkingLevel.HIGH);
+    pushUnique('gemini-3.5-flash-lite', ThinkingLevel.LOW);
+  } else {
+    // 'auto-reasoning' hoặc 'gemini-4-hydrogen': luôn ưu tiên suy luận cao trước
+    const primaryLvl = toSdkThinkingLevel(prefLevel, 'gemini-4-hydrogen');
+    pushUnique('gemini-4-hydrogen', primaryLvl);
+    if (primaryLvl === ThinkingLevel.XHIGH) {
+      pushUnique('gemini-4-hydrogen', ThinkingLevel.HIGH);
+    }
+    pushUnique('gemini-4-hydrogen', ThinkingLevel.MEDIUM);
+    pushUnique('gemini-3.5-flash-lite', ThinkingLevel.HIGH);
+    pushUnique('gemini-3.5-flash-lite', ThinkingLevel.LOW);
+  }
+
+  return chain;
 }
 
 export function registerExamRoutes(app: express.Express) {
@@ -112,9 +198,8 @@ export function registerExamRoutes(app: express.Express) {
         responseSchema,
         customApiKey,
         model,
+        reasoningLevel,
         images,
-        temperature = 0.45,
-        topP = 0.95,
       } = req.body;
 
       if (!prompt) {
@@ -152,35 +237,22 @@ export function registerExamRoutes(app: express.Express) {
         });
       }
 
-      // Sanitize model selection
-      let requestedModel = typeof model === 'string' && model.trim().length > 0 ? model.trim() : 'gemini-3.1-flash-lite';
-      if (
-        requestedModel.includes('2.0') ||
-        requestedModel.includes('1.5') ||
-        requestedModel.includes('gemini-pro')
-      ) {
-        requestedModel = 'gemini-3.1-flash-lite';
-      }
-
-      // Order candidate models: requested model first, then high-throughput models
-      const defaultCandidates = [
-        'gemini-3.1-flash-lite',
-        'gemini-flash-latest',
-        'gemini-3.8-flash',
-      ];
-      const candidateModels = Array.from(new Set([requestedModel, ...defaultCandidates]));
+      const candidateChain = buildReasoningCandidateChain(model, reasoningLevel);
+      const primaryCandidate = candidateChain[0];
 
       let lastError: any = null;
 
-      // Try up to 2 passes across candidate models
+      // Duyệt chuỗi ưu tiên từ suy luận sâu nhất -> suy luận chuẩn -> mô hình dự phòng nhanh
       for (let pass = 1; pass <= 2; pass++) {
-        for (let idx = 0; idx < candidateModels.length; idx++) {
-          const currentModel = candidateModels[idx];
-          const timeoutMs = getModelTimeoutMs(currentModel);
+        for (let idx = 0; idx < candidateChain.length; idx++) {
+          const candidate = candidateChain[idx];
+          const currentModel = candidate.model;
+          const timeoutMs = candidate.timeoutMs;
 
           sendSseEvent('status', {
-            message: `Đang kết nối tới mô hình AI ${formatModelDisplayName(currentModel)}...`,
+            message: `Đang suy luận toán học với ${candidate.label}...`,
             model: currentModel,
+            reasoningLevel: candidate.thinkingLevel,
             pass,
           });
 
@@ -195,17 +267,13 @@ export function registerExamRoutes(app: express.Express) {
               },
             });
 
+            // Không truyền temperature/topP/topK/thinkingBudget trên dòng Gemini 4 theo khuyến nghị SDK
+            // Không đặt maxOutputTokens quá thấp vì bao gồm cả token suy luận (thinking tokens)
             const config: any = {
-              maxOutputTokens: 16384,
+              thinkingConfig: {
+                thinkingLevel: candidate.thinkingLevel,
+              },
             };
-
-            // Temperature & topP are supported on gemini-3.1-flash-lite
-            if (currentModel.includes('3.1-flash-lite')) {
-              if (typeof temperature === 'number') config.temperature = temperature;
-              if (typeof topP === 'number') config.topP = topP;
-            } else if (currentModel.includes('3.8-flash')) {
-              config.thinkingConfig = { thinkingLevel: 'LOW' };
-            }
 
             if (systemInstruction) config.systemInstruction = systemInstruction;
             if (responseMimeType) config.responseMimeType = responseMimeType;
@@ -235,7 +303,7 @@ export function registerExamRoutes(app: express.Express) {
               timer = setTimeout(() => {
                 reject(
                   new Error(
-                    `[TIMEOUT] Mô hình ${formatModelDisplayName(currentModel)} phản hồi quá ${Math.round(
+                    `[TIMEOUT] Mô hình ${candidate.label} phản hồi quá ${Math.round(
                       timeoutMs / 1000
                     )}s`
                   )
@@ -256,11 +324,17 @@ export function registerExamRoutes(app: express.Express) {
 
             const responseText = response.text || '';
             if (responseText) {
+              const wasFallback =
+                currentModel !== primaryCandidate.model ||
+                candidate.thinkingLevel !== primaryCandidate.thinkingLevel;
+
               sendSseEvent('complete', {
                 text: responseText,
                 modelUsed: currentModel,
-                wasFallback: currentModel !== requestedModel,
-                requestedModel,
+                modelLabel: candidate.label,
+                reasoningUsed: candidate.thinkingLevel,
+                wasFallback,
+                requestedModel: primaryCandidate.model,
               });
 
               if (isStream) {
@@ -271,8 +345,10 @@ export function registerExamRoutes(app: express.Express) {
               return res.json({
                 text: responseText,
                 modelUsed: currentModel,
-                wasFallback: currentModel !== requestedModel,
-                requestedModel,
+                modelLabel: candidate.label,
+                reasoningUsed: candidate.thinkingLevel,
+                wasFallback,
+                requestedModel: primaryCandidate.model,
               });
             }
           } catch (err: any) {
@@ -280,11 +356,11 @@ export function registerExamRoutes(app: express.Express) {
             lastError = err;
             const formatted = formatApiError(err);
             console.warn(
-              `[Gemini Proxy] Lỗi với model ${currentModel} (vòng ${pass}):`,
-              formatted.message.slice(0, 150)
+              `[Gemini Proxy] Lỗi với ${candidate.label} (vòng ${pass}):`,
+              formatted.message.slice(0, 180)
             );
 
-            // If API key is fundamentally invalid, terminate immediately
+            // Nếu API key sai hoàn toàn thì dừng ngay
             if (formatted.statusCode === 403) {
               if (isStream) {
                 sendSseEvent('error', { error: formatted.message });
@@ -294,20 +370,19 @@ export function registerExamRoutes(app: express.Express) {
               return res.status(403).json({ error: formatted.message });
             }
 
-            // Notify client of automatic switch to next candidate
-            const nextCandidate = candidateModels[idx + 1] || candidateModels[0];
+            // Chuyển sang bậc tiếp theo trong chuỗi suy luận ưu tiên
+            const nextCandidate = candidateChain[idx + 1] || candidateChain[0];
             sendSseEvent('status', {
-              message: `Mô hình ${formatModelDisplayName(
-                currentModel
-              )} phản hồi lâu hoặc bận. Đang tự động chuyển sang ${formatModelDisplayName(nextCandidate)}...`,
-              model: nextCandidate,
+              message: `${candidate.label} tạm bận hoặc vượt thời gian. Đang tự động chuyển sang ${nextCandidate.label}...`,
+              model: nextCandidate.model,
+              reasoningLevel: nextCandidate.thinkingLevel,
               previousModel: currentModel,
               isSwitching: true,
             });
           }
         }
 
-        // Wait 1000ms before pass 2 if all candidate models failed on pass 1
+        // Chờ 1 giây trước khi thử vòng 2 nếu cả chuỗi gặp lỗi tạm thời
         if (pass < 2) {
           await new Promise((r) => setTimeout(r, 1000));
         }

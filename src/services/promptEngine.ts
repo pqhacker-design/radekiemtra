@@ -1,4 +1,4 @@
-import { ExamMetadata, Question } from '../types';
+import { ExamMetadata, Question, calculateExamScores, formatSubPartLabels, getCognitiveLabel } from '../types';
 import {
   buildKnttCurriculumPromptContext,
   KNTT_CURRICULUM_NAME,
@@ -203,6 +203,8 @@ Hãy phân tích kỹ từng hàng, từng cột và 3 mức độ đánh giá t
 ${mandatoryQuestionsCountSection}
 `;
     } else {
+      const examScores = calculateExamScores(questionCounts);
+      const essayDetails = examScores.essayDetails;
       const advPct = Number(cognitiveRatio?.advanced || 0);
       const remPct = Number(cognitiveRatio?.remember || 0);
       const undPct = Number(cognitiveRatio?.understand || 0);
@@ -215,7 +217,9 @@ ${mandatoryQuestionsCountSection}
 
       const configuredAdvInP4 =
         p4Count > 0
-          ? questionCounts.part4_AdvancedCount !== undefined
+          ? essayDetails.length > 0
+            ? essayDetails.filter((d) => d.cognitiveLevel === 'ADVANCED').length
+            : questionCounts.part4_AdvancedCount !== undefined
             ? questionCounts.part4_AdvancedCount
             : advPct > 0
             ? Math.max(1, Math.floor(p4Count / 2))
@@ -223,7 +227,7 @@ ${mandatoryQuestionsCountSection}
           : 0;
 
       const minRequiredAdvQuestions =
-        advPct > 0
+        advPct > 0 || configuredAdvInP4 > 0
           ? Math.max(
               1,
               configuredAdvInP4 > 0
@@ -233,15 +237,15 @@ ${mandatoryQuestionsCountSection}
           : 0;
 
       const vdcMandatoryDirective =
-        advPct > 0
+        advPct > 0 || configuredAdvInP4 > 0
           ? `
 🚨 QUY ĐỊNH BẮT BUỘC VỀ CÂU HỎI VẬN DỤNG CAO ("cognitiveLevel": "ADVANCED" / [VDC]):
-- Giáo viên đã chọn tỷ lệ Vận dụng cao = ${advPct}% (~${targetAdvPts} điểm / ${examTotalPts} điểm).
+- Giáo viên đã chọn tỷ lệ Vận dụng cao = ${advPct}% (~${targetAdvPts} điểm / ${examTotalPts} điểm)${configuredAdvInP4 > 0 ? ` và có ${configuredAdvInP4} câu Tự luận mức VDC` : ''}.
 - BẮT BUỘC phải sinh ÍT NHẤT ${minRequiredAdvQuestions} câu hỏi trong mảng "questions" có đúng trường "cognitiveLevel": "ADVANCED" (TUYỆT ĐỐI KHÔNG ĐƯỢC để 0 câu "ADVANCED" hoặc gộp hết thành "APPLY"!).
 ${
   p4Count > 0 && configuredAdvInP4 > 0
-    ? `- Cụ thể: đặt ít nhất ${configuredAdvInP4} câu Tự luận cuối cùng ở PHẦN IV mang "cognitiveLevel": "ADVANCED"${
-        targetAdvPts > configuredAdvInP4 * (questionCounts.part4_AdvancedPoints ?? 1.0) + 0.25 && (p1Count + p2Count + p3Count) > 0
+    ? `- Cụ thể: đặt đúng các câu Tự luận đã gán mức VDC ở bảng cấu hình PHẦN IV bên dưới mang "cognitiveLevel": "ADVANCED"${
+        targetAdvPts > examScores.totalAdvScore + 0.25 && (p1Count + p2Count + p3Count) > 0
           ? ' và bổ sung thêm câu "ADVANCED" ở PHẦN III (Trả lời ngắn) hoặc câu cuối PHẦN I để tổng điểm mức VDC đạt khoảng ' + targetAdvPts + ' điểm'
           : ''
       }.`
@@ -253,30 +257,33 @@ ${
           : `
 - Tỷ lệ Vận dụng cao = 0%: Không cần sinh câu "ADVANCED", phân bổ hoàn toàn vào 3 mức REMEMBER, UNDERSTAND, APPLY.`;
 
+      const essayPerQuestionSpecBlock =
+        p4Count > 0
+          ? (() => {
+              const lines = essayDetails.map((d, idx) => {
+                const subCount = Math.max(1, d.subPartsCount || 1);
+                const subDesc =
+                  subCount === 1
+                    ? 'ĐÚNG 1 ý duy nhất (câu đơn hoàn chỉnh, KHÔNG tách thành ý a, b)'
+                    : `ĐÚNG ${subCount} ý rõ ràng (${Array.from({ length: subCount }, (_, i) => `${String.fromCharCode(97 + i)})`).join(', ')}), mỗi ý xuống dòng bằng '\\n' trong "content", lời giải trong "essayAnswerGuide" giải từng ý tương ứng và mảng "rubric" có ít nhất ${subCount} tiêu chí ứng với từng ý`;
+                const cog = d.cognitiveLevel || 'APPLY';
+                return `    + Câu ${idx + 1} Tự luận ("number": ${idx + 1}): Điểm BẮT BUỘC = ${d.points} điểm | Mức độ BẮT BUỘC: "${cog}" (${getCognitiveLabel(cog)}) | Cấu trúc số ý BẮT BUỘC: ${formatSubPartLabels(subCount)} → ${subDesc}.`;
+              });
+              return `${lines.join('\n')}
+    + TỔNG ĐIỂM TẤT CẢ ${p4Count} CÂU TỰ LUẬN CỘNG LẠI PHẢI BẰNG CHÍNH XÁC ${examScores.part4Score} ĐIỂM (khớp tổng toàn đề 10.0 điểm).
+    + Với MỖI câu tự luận, trường "points" PHẢI bằng đúng điểm số riêng ở trên và tổng "points" các tiêu chí trong mảng "rubric" PHẢI bằng chính xác điểm số của câu đó!`;
+            })()
+          : 'Không có phần Tự luận.';
+
       matrixModeSection = `
 📊 CẤU TRÚC SỐ LƯỢNG CÂU HỎI THEO DẠNG VÀ THANG ĐIỂM CHI TIẾT:
-- Phần I (Trắc nghiệm 4 lựa chọn): ${questionCounts.part1_MCQSingle} câu (Mỗi câu ${questionCounts.part1_PointsPerQuestion ?? 0.25} điểm, Tổng = ${Math.round((questionCounts.part1_MCQSingle || 0) * (questionCounts.part1_PointsPerQuestion ?? 0.25) * 100) / 100}đ)
-- Phần II (Trắc nghiệm Đúng/Sai): ${questionCounts.part2_MCQTrueFalse} câu (Mỗi câu ${questionCounts.part2_PointsPerQuestion ?? 1.0} điểm, gồm chính xác ${questionCounts.part2_TFStatementsPerQuestion ?? 4} ý Đúng/Sai, điểm chia đều: ${((questionCounts.part2_PointsPerQuestion ?? 1.0) / (questionCounts.part2_TFStatementsPerQuestion ?? 4)).toFixed(2)}đ/ý, Tổng = ${Math.round((questionCounts.part2_MCQTrueFalse || 0) * (questionCounts.part2_PointsPerQuestion ?? 1.0) * 100) / 100}đ)
-- Phần III (Trắc nghiệm Trả lời ngắn): ${questionCounts.part3_MCQShort} câu (Mỗi câu ${questionCounts.part3_PointsPerQuestion ?? 0.25} điểm, Tổng = ${Math.round((questionCounts.part3_MCQShort || 0) * (questionCounts.part3_PointsPerQuestion ?? 0.25) * 100) / 100}đ)
-- Phần IV (Tự luận): ${questionCounts.part4_Essay} câu tự luận.
+- Phần I (Trắc nghiệm 4 lựa chọn): ${questionCounts.part1_MCQSingle} câu (Mỗi câu ${questionCounts.part1_PointsPerQuestion ?? 0.25} điểm, Tổng = ${examScores.part1Score}đ)
+- Phần II (Trắc nghiệm Đúng/Sai): ${questionCounts.part2_MCQTrueFalse} câu (Mỗi câu ${questionCounts.part2_PointsPerQuestion ?? 1.0} điểm, gồm chính xác ${questionCounts.part2_TFStatementsPerQuestion ?? 4} ý Đúng/Sai, điểm chia đều: ${((questionCounts.part2_PointsPerQuestion ?? 1.0) / (questionCounts.part2_TFStatementsPerQuestion ?? 4)).toFixed(2)}đ/ý, Tổng = ${examScores.part2Score}đ)
+- Phần III (Trắc nghiệm Trả lời ngắn): ${questionCounts.part3_MCQShort} câu (Mỗi câu ${questionCounts.part3_PointsPerQuestion ?? 0.25} điểm, Tổng = ${examScores.part3Score}đ)
+- Phần IV (Tự luận): ${questionCounts.part4_Essay} câu tự luận (Tổng = ${examScores.part4Score}đ).
   * BẮT BUỘC ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI LÀ ĐÚNG 10.0 ĐIỂM.
-  * Tổng quỹ điểm dành cho Phần IV (Tự luận) là: ${Math.max(0, Math.round((10.0 - ((questionCounts.part1_MCQSingle || 0) * (questionCounts.part1_PointsPerQuestion ?? 0.25) + (questionCounts.part2_MCQTrueFalse || 0) * (questionCounts.part2_PointsPerQuestion ?? 1.0) + (questionCounts.part3_MCQShort || 0) * (questionCounts.part3_PointsPerQuestion ?? 0.25))) * 100) / 100)} điểm.
-  * Phân bổ số câu và điểm số chi tiết từng câu Tự luận như sau:
-    ${questionCounts.part4_Essay > 0 ? (() => {
-      const p1 = (questionCounts.part1_MCQSingle || 0) * (questionCounts.part1_PointsPerQuestion ?? 0.25);
-      const p2 = (questionCounts.part2_MCQTrueFalse || 0) * (questionCounts.part2_PointsPerQuestion ?? 1.0);
-      const p3 = (questionCounts.part3_MCQShort || 0) * (questionCounts.part3_PointsPerQuestion ?? 0.25);
-      const essayPool = Math.max(0, Math.round((10.0 - p1 - p2 - p3) * 100) / 100);
-      const n = questionCounts.part4_Essay;
-      const advCount = configuredAdvInP4;
-      const applyCount = Math.max(0, n - advCount);
-      const advPts = questionCounts.part4_AdvancedPoints !== undefined ? questionCounts.part4_AdvancedPoints : 1.0;
-      const totalAdv = Math.min(essayPool, advCount * advPts);
-      const remApply = essayPool - totalAdv;
-      const applyPts = applyCount > 0 ? Math.round((remApply / applyCount) * 100) / 100 : 0;
-      return `+ Gồm ${applyCount} câu Vận dụng ("cognitiveLevel": "APPLY") với mức điểm khoảng ${applyPts}đ/câu và ${advCount} câu Vận dụng cao ("cognitiveLevel": "ADVANCED") với mức điểm khoảng ${advPts}đ/câu.
-    + TỔNG ĐIỂM TẤT CẢ CÁC CÂU TỰ LUẬN CỘNG LẠI PHẢI BẰNG CHÍNH XÁC ${essayPool} ĐIỂM (không được thiếu hay dư dù chỉ 0.25đ). Mỗi câu tự luận phải có trường "points" và các tiêu chí trong "rubric" phải có tổng điểm đúng bằng trường "points" của câu đó!`;
-    })() : 'Không có phần Tự luận.'}
+  * CẤU HÌNH CHI TIẾT BẮT BUỘC CHO TỪNG CÂU TỰ LUẬN (TUYỆT ĐỐI TUÂN THỦ ĐIỂM SỐ RIÊNG, SỐ Ý VÀ MỨC ĐỘ CỦA TỪNG CÂU):
+${essayPerQuestionSpecBlock}
 
 🎯 TỶ LỆ MỨC ĐỘ NHẬN THỨC (BẮT BUỘC BÁM SÁT ĐỦ CẢ 4 MỨC):
 - Nhận biết ("cognitiveLevel": "REMEMBER"): ${remPct}% (~${targetRemPts} điểm)

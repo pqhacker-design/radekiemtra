@@ -1,3 +1,5 @@
+import type { ReasoningLevel } from '../types';
+
 export interface GeminiApiOptions {
   prompt: string;
   systemInstruction?: string;
@@ -5,6 +7,7 @@ export interface GeminiApiOptions {
   responseSchema?: any;
   customApiKey?: string;
   model?: string;
+  reasoningLevel?: ReasoningLevel;
   images?: string[];
   temperature?: number;
   topP?: number;
@@ -34,17 +37,24 @@ export function sanitizeApiKey(rawKey?: string | null): string {
   return cleaned;
 }
 
+export function normalizeSelectedModel(raw?: string | null): string {
+  const m = String(raw || '').trim();
+  if (m === 'auto-reasoning' || m === 'gemini-4-hydrogen' || m === 'gemini-3.5-flash-lite') {
+    return m;
+  }
+  return 'auto-reasoning';
+}
+
 export function formatModelDisplayName(model: string): string {
-  if (model.includes('3.8-flash')) return 'Gemini 3.8 Flash';
-  if (model.includes('3.1-flash-lite')) return 'Gemini 3.1 Flash Lite';
-  if (model.includes('flash-latest')) return 'Gemini Flash Latest';
-  if (model.includes('3.1-pro')) return 'Gemini 3.1 Pro';
+  if (model === 'auto-reasoning') return 'Tự động ưu tiên suy luận cao (Gemini 4 Hydrogen)';
+  if (model === 'gemini-4-hydrogen') return 'Gemini 4 Hydrogen';
+  if (model === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash Lite';
   return model;
 }
 
 /**
  * Gửi yêu cầu sinh nội dung AI thông qua Server Proxy (/api/gemini/generate).
- * Hỗ trợ nhận tiến trình thời gian thực (SSE) và tự động nhận diện chuyển đổi mô hình (Smart Fallback).
+ * Hỗ trợ nhận tiến trình thời gian thực (SSE) và tự động ưu tiên mô hình suy luận sâu trước khi dự phòng.
  */
 export async function callGeminiApi({
   prompt,
@@ -52,34 +62,31 @@ export async function callGeminiApi({
   responseMimeType,
   responseSchema,
   customApiKey,
-  model = 'gemini-3.1-flash-lite',
+  model = 'auto-reasoning',
+  reasoningLevel = 'XHIGH',
   images = [],
-  temperature = 0.45,
-  topP = 0.95,
   onStatusUpdate,
 }: GeminiApiOptions): Promise<string> {
   const apiKey = sanitizeApiKey(customApiKey);
-  const selectedModel = typeof model === 'string' && model.trim().length > 0 ? model.trim() : 'gemini-3.1-flash-lite';
+  const selectedModel = normalizeSelectedModel(model);
   const modelName = formatModelDisplayName(selectedModel);
 
   if (onStatusUpdate) {
-    onStatusUpdate(`Đang kết nối tới máy chủ AI (${modelName})...`);
+    onStatusUpdate(`Đang khởi chạy mô hình suy luận cao (${modelName})...`);
   }
 
-  // Timer dự phòng client-side cập nhật thông điệp nếu máy chủ đang chuyển đổi mô hình
+  // Timer dự phòng client-side cập nhật thông điệp nếu máy chủ đang suy luận sâu
   let clientTimer: any = null;
   if (onStatusUpdate) {
     let elapsed = 0;
     clientTimer = setInterval(() => {
-      elapsed += 4;
-      if (elapsed === 8) {
-        onStatusUpdate(`Đang phân tích và xử lý dữ liệu với ${modelName}...`);
-      } else if (elapsed === 16 && selectedModel.includes('3.8-flash')) {
-        onStatusUpdate(`Mô hình ${modelName} đang xử lý suy luận sâu, hệ thống đang giám sát để tự động chuyển sang Gemini 3.1 Flash Lite nếu vượt ngưỡng...`);
-      } else if (elapsed >= 22 && selectedModel.includes('3.8-flash')) {
-        onStatusUpdate(`Đang tự động chuyển sang mô hình siêu tốc Gemini 3.1 Flash Lite...`);
+      elapsed += 5;
+      if (elapsed === 10) {
+        onStatusUpdate(`Đang suy luận bài toán, kiểm chứng đáp số và thiết kế câu hỏi phân hóa (${modelName})...`);
+      } else if (elapsed === 25) {
+        onStatusUpdate(`Đang hoàn thiện lời giải chi tiết và thang điểm chấm tự luận...`);
       }
-    }, 4000);
+    }, 5000);
   }
 
   try {
@@ -101,9 +108,8 @@ export async function callGeminiApi({
         responseSchema,
         customApiKey: apiKey,
         model: selectedModel,
+        reasoningLevel,
         images,
-        temperature,
-        topP,
         stream: true,
       }),
     });
@@ -117,6 +123,7 @@ export async function callGeminiApi({
       let buffer = '';
       let generatedText = '';
       let modelUsed = selectedModel;
+      let modelLabel = '';
       let wasFallback = false;
 
       while (true) {
@@ -150,6 +157,7 @@ export async function callGeminiApi({
               } else if (eventType === 'complete' || data.type === 'complete' || typeof data.text === 'string') {
                 generatedText = data.text || '';
                 modelUsed = data.modelUsed || modelUsed;
+                modelLabel = data.modelLabel || '';
                 wasFallback = !!data.wasFallback;
               } else if (eventType === 'error' || data.type === 'error' || data.error) {
                 throw new Error(data.error || 'Lỗi từ máy chủ AI');
@@ -167,7 +175,7 @@ export async function callGeminiApi({
 
       if (generatedText) {
         if (wasFallback && onStatusUpdate) {
-          onStatusUpdate(`Đã tạo thành công đề thi qua mô hình siêu tốc ${formatModelDisplayName(modelUsed)}!`);
+          onStatusUpdate(`Đã hoàn tất sinh đề qua mô hình dự phòng ${modelLabel || formatModelDisplayName(modelUsed)}!`);
         }
         return generatedText;
       }
@@ -186,7 +194,7 @@ export async function callGeminiApi({
 
     if (response.ok && data && typeof data.text === 'string') {
       if (data.wasFallback && onStatusUpdate) {
-        onStatusUpdate(`Đã tạo thành công đề thi qua mô hình siêu tốc ${formatModelDisplayName(data.modelUsed)}!`);
+        onStatusUpdate(`Đã hoàn tất sinh đề qua mô hình dự phòng ${data.modelLabel || formatModelDisplayName(data.modelUsed)}!`);
       }
       return data.text;
     }

@@ -478,10 +478,10 @@ export default function App() {
             <div className="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-left space-y-2">
               <div className="flex items-center space-x-2 text-xs font-bold text-slate-700 dark:text-slate-300">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                <span>Cơ chế Tự Động Chuyển Đổi (Smart Fallback):</span>
+                <span>Ưu Tiên Suy Luận Sâu &amp; Dự Phòng Tự Động:</span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                Hệ thống tự động giám sát độ trễ. Nếu mô hình được chọn phản hồi lâu (&gt;18s) hoặc đang quá tải, hệ thống sẽ tự động chuyển sang mô hình siêu tốc Gemini 3.1 Flash Lite mà không làm mất dữ liệu hay gián đoạn tiến trình.
+                Hệ thống ưu tiên chạy mô hình suy luận sâu (Gemini 4 Hydrogen XHIGH → HIGH) trước để tính toán chính xác và phân hóa tốt; nếu máy chủ quá tải hoặc vượt thời gian chờ sẽ tự động chuyển sang mô hình dự phòng (Gemini 3.5 Flash Lite) mà không làm gián đoạn tiến trình.
               </p>
             </div>
           </div>

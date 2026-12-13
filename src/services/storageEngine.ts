@@ -1,7 +1,7 @@
 import { AppSettings, ExamMetadata, ExamPackage, QuestionBankItem } from '../types';
 import { cleanExplanationAndNotes, repairLatexCorruptions } from '../utils/textUtils';
 import { LatexPostProcessingValidator } from './latexValidator';
-import { sanitizeApiKey } from './geminiClient';
+import { normalizeSelectedModel, sanitizeApiKey } from './geminiClient';
 
 function repairQuestionItem<T extends { content?: string; options?: any[]; trueFalseStatements?: any[]; shortAnswer?: string; essayAnswerGuide?: string; explanation?: string; rubric?: any[] }>(q: T): T {
   if (!q) return q;
@@ -66,7 +66,8 @@ export const defaultSettings: AppSettings = {
   defaultSchoolName: 'Trường THCS',
   defaultDepartmentName: 'Sở Giáo dục và Đào tạo',
   defaultTeacherName: 'Giáo viên Toán',
-  selectedModel: 'gemini-3.1-flash-lite',
+  selectedModel: 'auto-reasoning',
+  reasoningLevel: 'XHIGH',
   theme: 'light',
   saveExamHistory: true,
   autoSaveToBank: true,
@@ -103,6 +104,10 @@ export class StorageEngine {
       const parsed = { ...defaultSettings, ...JSON.parse(raw) };
       if (parsed.customApiKey) {
         parsed.customApiKey = sanitizeApiKey(parsed.customApiKey);
+      }
+      parsed.selectedModel = normalizeSelectedModel(parsed.selectedModel);
+      if (!parsed.reasoningLevel) {
+        parsed.reasoningLevel = 'XHIGH';
       }
       return parsed;
     } catch {

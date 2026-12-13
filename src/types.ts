@@ -96,20 +96,131 @@ export interface CognitiveRatio {
   advanced: number;     // % Vận dụng cao (e.g., 10)
 }
 
+export interface EssayQuestionSpec {
+  questionNumber: number;           // Số thứ tự câu Tự luận (1, 2, 3...)
+  points: number;                   // Điểm số riêng của câu hỏi (bước 0.25đ, vd: 1.5, 2.0)
+  subPartsCount: number;            // Số ý của câu hỏi (1 = câu đơn; 2 = a, b; 3 = a, b, c; ...)
+  cognitiveLevel?: CognitiveLevel;  // Mức độ nhận thức của câu (NB, TH, VD, VDC)
+}
+
 export interface QuestionCounts {
-  part1_MCQSingle: number;            // Phần I: Trắc nghiệm 4 lựa chọn
+  part1_MCQSingle: number;            // Phần I: Trắc nghiệm 4 lựa chọn
   part1_PointsPerQuestion?: number;   // Điểm mỗi câu Phần I (Mặc định: 0.25đ)
-  part2_MCQTrueFalse: number;         // Phần II: Trắc nghiệm Đúng/Sai
+  part2_MCQTrueFalse: number;         // Phần II: Trắc nghiệm Đúng/Sai
   part2_PointsPerQuestion?: number;   // Điểm mỗi câu Phần II (Mặc định: 1.0đ)
   part2_TFStatementsPerQuestion?: number; // Số ý Đúng/Sai mỗi câu trong Phần II (Mặc định: 4 ý)
-  part3_MCQShort: number;             // Phần III: Trắc nghiệm Trả lời ngắn
+  part3_MCQShort: number;             // Phần III: Trắc nghiệm Trả lời ngắn
   part3_PointsPerQuestion?: number;   // Lựa chọn điểm mỗi câu trả lời ngắn (0.25, 0.5, 0.75, 1.0...)
-  part4_Essay: number;                // Phần IV: Tự luận
+  part4_Essay: number;                // Phần IV: Tự luận
+  part4_EssayDetails?: EssayQuestionSpec[]; // Cấu hình chi tiết từng câu Tự luận (điểm riêng + số ý + mức độ)
   part4_ApplyCount?: number;          // Số câu Tự luận Vận dụng (VD)
   part4_ApplyPoints?: number;         // Điểm mỗi câu Tự luận Vận dụng (VD)
   part4_AdvancedCount?: number;       // Số câu Tự luận Vận dụng cao (VDC)
   part4_AdvancedPoints?: number;      // Điểm mỗi câu Tự luận Vận dụng cao (VDC)
   part4_PointsPerQuestion?: number;   // Điểm trung bình / mặc định Tự luận
+}
+
+export function formatSubPartLabels(subPartsCount: number): string {
+  const n = Math.max(1, Math.min(8, Math.round(subPartsCount || 1)));
+  if (n === 1) return '1 ý (câu đơn)';
+  const letters = Array.from({ length: n }, (_, i) => `${String.fromCharCode(97 + i)})`);
+  return `${n} ý (${letters.join(', ')})`;
+}
+
+export function distributeScoreToQuarters(totalScore: number, count: number): number[] {
+  if (count <= 0) return [];
+  const safeTotal = Math.max(0.25 * count, Math.round(totalScore * 4) / 4);
+  const totalQuarters = Math.max(count, Math.round(safeTotal * 4));
+  const baseQ = Math.floor(totalQuarters / count);
+  const remQ = totalQuarters - baseQ * count;
+  return Array.from({ length: count }, (_, idx) => {
+    // Ưu tiên cộng phần dư vào các câu đầu hoặc câu giữa (giữ số đẹp)
+    const extra = idx < remQ ? 1 : 0;
+    return Math.round((baseQ + extra) * 0.25 * 100) / 100;
+  });
+}
+
+export function buildDefaultEssayDetails(
+  count: number,
+  poolScore: number,
+  advCount?: number,
+  advPts?: number
+): EssayQuestionSpec[] {
+  if (count <= 0) return [];
+  const resolvedAdvCount =
+    advCount !== undefined
+      ? Math.max(0, Math.min(count, advCount))
+      : Math.floor(count / 2);
+  const resolvedApplyCount = count - resolvedAdvCount;
+
+  const safePool = Math.max(0.25 * count, Math.round(poolScore * 100) / 100);
+  let pointsList: number[] = [];
+
+  if (
+    resolvedAdvCount > 0 &&
+    resolvedApplyCount > 0 &&
+    advPts !== undefined &&
+    advPts > 0 &&
+    resolvedAdvCount * advPts < safePool
+  ) {
+    const applyPool = Math.max(0.25 * resolvedApplyCount, safePool - resolvedAdvCount * advPts);
+    const applyPtsList = distributeScoreToQuarters(applyPool, resolvedApplyCount);
+    const advPtsList = Array.from({ length: resolvedAdvCount }, () => Math.round(advPts * 100) / 100);
+    pointsList = [...applyPtsList, ...advPtsList];
+  } else {
+    pointsList = distributeScoreToQuarters(safePool, count);
+  }
+
+  return Array.from({ length: count }, (_, idx) => {
+    const isAdv = idx >= resolvedApplyCount;
+    const pts = pointsList[idx] ?? 1.0;
+    // Mặc định câu 1.5đ trở lên có 2 ý, câu <= 1.0đ có 1 ý (giáo viên tự do chỉnh)
+    const defaultSubParts = isAdv ? 1 : pts >= 1.5 ? 2 : 1;
+    return {
+      questionNumber: idx + 1,
+      points: Math.max(0.25, Math.round(pts * 100) / 100),
+      subPartsCount: defaultSubParts,
+      cognitiveLevel: isAdv ? 'ADVANCED' : 'APPLY',
+    };
+  });
+}
+
+export function syncEssayDetails(
+  existing: EssayQuestionSpec[] | undefined,
+  newCount: number,
+  poolScore: number,
+  advCount?: number,
+  advPts?: number
+): EssayQuestionSpec[] {
+  if (newCount <= 0) return [];
+  if (!Array.isArray(existing) || existing.length === 0) {
+    return buildDefaultEssayDetails(newCount, poolScore, advCount, advPts);
+  }
+
+  const trimmed = existing.slice(0, newCount).map((item, idx) => ({
+    questionNumber: idx + 1,
+    points: Math.max(0.25, Math.round((Number(item.points) || 1.0) * 100) / 100),
+    subPartsCount: Math.max(1, Math.min(8, Math.round(Number(item.subPartsCount) || 1))),
+    cognitiveLevel: normalizeCognitiveLevel(item.cognitiveLevel || 'APPLY'),
+  }));
+
+  if (trimmed.length < newCount) {
+    const usedScore = trimmed.reduce((s, it) => s + it.points, 0);
+    const extraCount = newCount - trimmed.length;
+    const remScore = Math.max(0.25 * extraCount, Math.round((poolScore - usedScore) * 100) / 100);
+    const extraPts = distributeScoreToQuarters(remScore, extraCount);
+    for (let i = 0; i < extraCount; i++) {
+      const pt = extraPts[i] ?? 1.0;
+      trimmed.push({
+        questionNumber: trimmed.length + 1,
+        points: pt,
+        subPartsCount: pt >= 1.5 ? 2 : 1,
+        cognitiveLevel: 'APPLY',
+      });
+    }
+  }
+
+  return trimmed;
 }
 
 export function calculateExamScores(qc: QuestionCounts) {
@@ -125,32 +236,57 @@ export function calculateExamScores(qc: QuestionCounts) {
   const mcqTotal = part1Score + part2Score + part3Score;
 
   const essayTotal = qc.part4_Essay || 0;
-  let applyCount = qc.part4_ApplyCount;
-  let advCount = qc.part4_AdvancedCount;
+  const essayPoolForTen = Math.max(0, Math.round((10.0 - mcqTotal) * 100) / 100);
 
-  if (
-    applyCount === undefined ||
-    advCount === undefined ||
-    applyCount + advCount !== essayTotal
-  ) {
-    advCount = Math.floor(essayTotal / 2);
-    applyCount = essayTotal - advCount;
-  }
-
-  const advPts = qc.part4_AdvancedPoints ?? 1.0;
-  const totalAdvScore = advCount * advPts;
-
-  // Remaining score for Apply (Vận dụng) questions to hit 10.0 total score
-  const remainingForApply = Math.max(0, 10.0 - mcqTotal - totalAdvScore);
-
+  let essayDetails: EssayQuestionSpec[] = [];
+  let applyCount = 0;
+  let advCount = 0;
+  let totalAdvScore = 0;
+  let remainingForApply = 0;
   let applyPts = 0;
-  if (applyCount > 0) {
-    applyPts = Math.round((remainingForApply / applyCount) * 100) / 100;
-  }
-
+  let advPts = qc.part4_AdvancedPoints ?? 1.0;
   let part4Score = 0;
+
   if (essayTotal > 0) {
-    part4Score = applyCount * applyPts + totalAdvScore;
+    if (Array.isArray(qc.part4_EssayDetails) && qc.part4_EssayDetails.length > 0) {
+      essayDetails = syncEssayDetails(
+        qc.part4_EssayDetails,
+        essayTotal,
+        essayPoolForTen,
+        qc.part4_AdvancedCount,
+        qc.part4_AdvancedPoints
+      );
+      part4Score = essayDetails.reduce((s, item) => s + (Number(item.points) || 0), 0);
+      const advItems = essayDetails.filter((it) => it.cognitiveLevel === 'ADVANCED');
+      const nonAdvItems = essayDetails.filter((it) => it.cognitiveLevel !== 'ADVANCED');
+      advCount = advItems.length;
+      applyCount = nonAdvItems.length;
+      totalAdvScore = advItems.reduce((s, it) => s + (Number(it.points) || 0), 0);
+      remainingForApply = nonAdvItems.reduce((s, it) => s + (Number(it.points) || 0), 0);
+      applyPts = applyCount > 0 ? Math.round((remainingForApply / applyCount) * 100) / 100 : 0;
+      advPts = advCount > 0 ? Math.round((totalAdvScore / advCount) * 100) / 100 : (qc.part4_AdvancedPoints ?? 1.0);
+    } else {
+      let cApply = qc.part4_ApplyCount;
+      let cAdv = qc.part4_AdvancedCount;
+
+      if (cApply === undefined || cAdv === undefined || cApply + cAdv !== essayTotal) {
+        cAdv = Math.floor(essayTotal / 2);
+        cApply = essayTotal - cAdv;
+      }
+
+      applyCount = cApply;
+      advCount = cAdv;
+      advPts = qc.part4_AdvancedPoints ?? 1.0;
+      totalAdvScore = advCount * advPts;
+      remainingForApply = Math.max(0, 10.0 - mcqTotal - totalAdvScore);
+
+      if (applyCount > 0) {
+        applyPts = Math.round((remainingForApply / applyCount) * 100) / 100;
+      }
+
+      part4Score = applyCount * applyPts + totalAdvScore;
+      essayDetails = buildDefaultEssayDetails(essayTotal, essayPoolForTen, advCount, advPts);
+    }
   }
 
   const totalScore =
@@ -163,6 +299,9 @@ export function calculateExamScores(qc: QuestionCounts) {
     part2Score: Math.round(part2Score * 100) / 100,
     part3Score: Math.round(part3Score * 100) / 100,
     part4Score: Math.round(part4Score * 100) / 100,
+    mcqTotal: Math.round(mcqTotal * 100) / 100,
+    essayPoolForTen,
+    essayDetails,
     applyCount,
     advCount,
     applyPts,
@@ -356,12 +495,15 @@ export interface QuestionBankItem extends Question {
   examTitle?: string;
 }
 
+export type ReasoningLevel = 'XHIGH' | 'HIGH' | 'MEDIUM' | 'LOW';
+
 export interface AppSettings {
   defaultSchoolName: string;
   defaultDepartmentName: string;
   defaultTeacherName: string;
   customApiKey?: string;
   selectedModel?: string;
+  reasoningLevel?: ReasoningLevel; // Mức độ suy luận ưu tiên (XHIGH / HIGH / MEDIUM / LOW)
   theme: 'light' | 'dark';
   saveExamHistory: boolean;
   autoSaveToBank: boolean;

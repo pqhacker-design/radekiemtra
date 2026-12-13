@@ -234,8 +234,8 @@ Hãy trả về đúng JSON chứa "mode", "summary" và mảng "commands" (ch�
     systemInstruction,
     responseMimeType: 'application/json',
     customApiKey: settings.customApiKey,
-    model: settings.selectedModel || 'gemini-3.1-flash-lite',
-    temperature: 0.25,
+    model: settings.selectedModel || 'auto-reasoning',
+    reasoningLevel: settings.reasoningLevel || 'HIGH',
     onStatusUpdate,
   });
 

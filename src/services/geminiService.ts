@@ -3,7 +3,7 @@ import { PromptEngine } from './promptEngine';
 import { ShuffleEngine } from './shuffleEngine';
 import { ValidationEngine, cleanQuestionText } from './validationEngine';
 import { StorageEngine } from './storageEngine';
-import { callGeminiApi } from './geminiClient';
+import { callGeminiApi, formatModelDisplayName, normalizeSelectedModel } from './geminiClient';
 import { safeJsonParse } from './jsonRepair';
 import { LatexPostProcessingValidator } from './latexValidator';
 
@@ -50,12 +50,12 @@ export class GeminiService {
     const prompt = PromptEngine.buildGenerationPrompt(normalizedMetadata, existingQuestionsToAvoid);
     const settings = StorageEngine.getSettings();
     const customApiKey = settings.customApiKey?.trim() || '';
-    const rawModel = settings.selectedModel || 'gemini-3.1-flash-lite';
-    const selectedModel = rawModel.includes('2.5') || rawModel.includes('2.0') || rawModel.includes('1.5')
-      ? 'gemini-3.1-flash-lite'
-      : rawModel;
+    const selectedModel = normalizeSelectedModel(settings.selectedModel);
+    const reasoningLevel = settings.reasoningLevel || 'XHIGH';
 
-    if (onProgress) onProgress(`Đang gửi yêu cầu tới Gemini AI (${selectedModel})...`);
+    if (onProgress) {
+      onProgress(`Đang gửi yêu cầu tới ${formatModelDisplayName(selectedModel)} (Mức suy luận: ${reasoningLevel})...`);
+    }
 
     const combinedImages = [
       ...(normalizedMetadata.referenceImages || []),
@@ -69,9 +69,8 @@ export class GeminiService {
       responseMimeType: 'application/json',
       customApiKey,
       model: selectedModel,
+      reasoningLevel,
       images: combinedImages,
-      temperature: 0.45,
-      topP: 0.95,
       onStatusUpdate: onProgress,
     });
 
@@ -155,12 +154,12 @@ export class GeminiService {
 
     const settings = StorageEngine.getSettings();
     const customApiKey = settings.customApiKey?.trim() || '';
-    const rawModel = settings.selectedModel || 'gemini-3.1-flash-lite';
-    const selectedModel = rawModel.includes('2.5') || rawModel.includes('2.0') || rawModel.includes('1.5')
-      ? 'gemini-3.1-flash-lite'
-      : rawModel;
+    const selectedModel = normalizeSelectedModel(settings.selectedModel);
+    const reasoningLevel = settings.reasoningLevel || 'XHIGH';
 
-    if (onProgress) onProgress(`Đang gửi yêu cầu tới AI (${selectedModel})...`);
+    if (onProgress) {
+      onProgress(`Đang gửi yêu cầu tới ${formatModelDisplayName(selectedModel)} (Mức suy luận: ${reasoningLevel})...`);
+    }
 
     const rawText = await callGeminiApi({
       prompt,
@@ -168,8 +167,7 @@ export class GeminiService {
       responseMimeType: 'application/json',
       customApiKey,
       model: selectedModel,
-      temperature: 0.65,
-      topP: 0.95,
+      reasoningLevel,
       onStatusUpdate: onProgress,
     });
 
