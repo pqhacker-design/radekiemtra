@@ -62,11 +62,110 @@ BẮT BUỘC TUÂN THỦ CÁC NGUYÊN TẮC SAU:
      - Vận dụng: [Vận dụng được để tính toán..., Giải quyết được bài toán thực tiễn...]"`;
   }
 
+  private static pickRandomSubset<T>(items: T[], count: number): T[] {
+    const pool = [...items];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, Math.min(count, pool.length));
+  }
+
+  /**
+   * Tạo kịch bản đa dạng hóa ngẫu nhiên cho mỗi lần sinh đề (tránh lặp ngữ cảnh, tên điểm, biến số và khuôn mẫu bài toán)
+   */
+  private static buildVariationBlueprint(variantLabel?: string): {
+    entropySeed: string;
+    blueprintText: string;
+  } {
+    const entropySeed =
+      Math.random().toString(36).substring(2, 9).toUpperCase() +
+      '_' +
+      Date.now().toString(36).toUpperCase();
+
+    const realWorldContexts = [
+      'hoạt động thể thao học đường (chạy tiếp sức, giải bóng bàn, sân bóng đá mini)',
+      'thư viện trường học & phong trào đọc sách (xếp kệ, mượn sách, phân loại đầu sách)',
+      'câu lạc bộ STEM & chế tạo mô hình (lắp ghép gỗ, mạch điện, cắt giấy gấp hộp)',
+      'nông sản & vườn cây ăn quả địa phương (thu hoạch, đóng thùng, chia lô trồng cây)',
+      'giao thông & lịch trình di chuyển (xe buýt học sinh, xe đạp, ca nô trên sông, tàu hỏa)',
+      'hội chợ xuân & gian hàng của lớp (tính doanh thu, chiết khấu, đóng gói quà)',
+      'thiết kế không gian & đo đạc thực tế (lát gạch sân trường, làm hàng rào, đo chiều cao cột cờ/cây xanh)',
+      'bảo vệ môi trường & tiết kiệm năng lượng (trồng cây xanh, phân loại rác tái chế, hóa đơn điện nước)',
+      'siêu thị & cửa hàng văn phòng phẩm (mua vở, bút, so sánh hai gói khuyến mãi)',
+      'ẩm thực & dinh dưỡng (chia khẩu phần, pha chế nước trái cây theo tỉ lệ)',
+      'thống kê dữ liệu lớp học (chiều cao, thời gian tự học, số huy chương, điểm thi đua)',
+      'trò chơi xác suất công bằng (rút thẻ số, quay tấm bìa chia phần, lấy bi màu, gieo xúc xắc)',
+      'nhiệt độ & địa lí thực tế (chênh lệch nhiệt độ các vùng, độ cao so với mực nước biển)',
+      'kế hoạch tiết kiệm & mục tiêu cá nhân (nuôi heo đất, góp quỹ khuyến học)',
+      'kiến trúc & thủ công mĩ nghệ (trang trí khung tranh, thiết kế mái che, cắt vải/tôn)',
+      'du lịch sinh thái & dã ngoại khối lớp (chia xe, chia nhóm, dự trù kinh phí)',
+    ];
+
+    const geometryVertexSets = [
+      'tam giác $MNP$, tứ giác $MNPQ$',
+      'tam giác $EFH$, tứ giác $EFGH$',
+      'tam giác $IJK$, tứ giác $IJKL$',
+      'tam giác $PQR$, tứ giác $PQRS$',
+      'tam giác $DEF$, tứ giác $DEFG$',
+      'tam giác $KLM$, tứ giác $KLMN$',
+      'tam giác $RST$, tứ giác $RSTU$',
+      'tam giác $HKT$, tứ giác $HKTV$',
+    ];
+
+    const variableSets = [
+      '$m, n, t$ (kết hợp linh hoạt với $x, y$)',
+      '$a, b, k$ (kết hợp linh hoạt với $x, y$)',
+      '$u, v, p$ (kết hợp linh hoạt với $x, y$)',
+      '$t, k, q$ (kết hợp linh hoạt với $x, y$)',
+      '$n, d, r$ (kết hợp linh hoạt với $x, y$)',
+    ];
+
+    const problemAngles = [
+      'Ưu tiên câu hỏi kiểm tra bản chất khái niệm, bài toán ngược (cho kết quả tìm tham số/điều kiện), và so sánh hai phương án thực tế.',
+      'Ưu tiên tình huống có bảng số liệu ngắn, phát hiện khẳng định đúng/sai tinh tế, và bài toán lập biểu thức/phương trình từ bối cảnh đời sống mới.',
+      'Ưu tiên đa dạng dạng biểu diễn (số nguyên âm/dương, phân số tối giản khác mẫu, số thập phân gọn) và bài toán vận dụng liên kết nhiều đơn vị kiến thức.',
+      'Ưu tiên thay đổi cách hỏi (hỏi hiệu, tỉ số, phần trăm, giá trị lớn nhất/nhỏ nhất, điều kiện nguyên) thay vì các câu hỏi tính trực tiếp quen thuộc.',
+      'Ưu tiên câu hỏi phân tích tình huống thực tiễn nhiều bước, nhận diện sai lầm phổ biến của học sinh và biến đổi tương đương sáng tạo.',
+    ];
+
+    const numberProfiles = [
+      'Sử dụng các bộ số mới (ưu tiên các bội của $3, 4, 7, 9, 11, 13$ và các phân số/số thập phân gọn, tránh lặp các số quá mòn như $25; 18; 12; 8; 10; 20; 100$).',
+      'Sử dụng các số liệu lẻ vừa phải nhưng tính ra đáp số đẹp (ví dụ bội của $6, 7, 8, 12, 15$, kết hợp số âm/phân số phù hợp khối lớp).',
+      'Đa dạng hóa độ lớn số liệu (kết hợp số nguyên hai chữ số, phân số tối giản mẫu nhỏ như $3, 4, 5, 6, 8$ và số đo thực tế có đơn vị $\\text{cm}, \\text{m}, \\text{dm}, \\text{kg}, \\text{giờ}$).',
+    ];
+
+    const chosenContexts = this.pickRandomSubset(realWorldContexts, 5);
+    const chosenVertices = this.pickRandomSubset(geometryVertexSets, 3);
+    const chosenVars = this.pickRandomSubset(variableSets, 1)[0];
+    const chosenAngle = this.pickRandomSubset(problemAngles, 1)[0];
+    const chosenNumbers = this.pickRandomSubset(numberProfiles, 1)[0];
+
+    const blueprintText = `🎲 ĐỊNH HƯỚNG SÁNG TẠO & CHỐNG TRÙNG LẶP ĐỘC LẬP (PHIÊN: ${entropySeed}${variantLabel ? ` | ${variantLabel}` : ''}):
+1. NGUYÊN TẮC CỐT LÕI: Đề thi này PHẢI là một ĐỀ HOÀN TOÀN MỚI về mặt nội dung câu hỏi so với mọi đề đã sinh trước đó và so với bài tập mẫu trong SGK.
+   - TUYỆT ĐỐI KHÔNG chỉ "xào lại" bài cũ bằng cách đổi 1–2 con số trên cùng một khuôn mẫu hay cùng một câu chuyện!
+   - Mỗi câu hỏi trong đề (từ Phần I đến Phần IV) phải khai thác một khía cạnh, dạng hỏi, hoặc bài toán khác biệt (không để 2 câu trong cùng đề có cấu trúc giống nhau).
+2. NGỮ CẢNH THỰC TIỄN BẮT BUỘC ƯU TIÊN TRONG PHIÊN NÀY (chọn luân phiên, mỗi bài thực tế dùng một bối cảnh khác nhau):
+${chosenContexts.map((c, idx) => `   - Bối cảnh ${idx + 1}: ${c}`).join('\n')}
+3. ĐỔI MỚI KÍ HIỆU & THAM SỐ TOÁN HỌC:
+   - Hình học: BẮT BUỘC dùng luân phiên các bộ tên điểm sau thay vì mặc định lặp lại $\\Delta ABC$/$ABCD$: ${chosenVertices.join('; ')}.
+   - Biến số & tham số: Đa dạng hóa sử dụng ${chosenVars} tùy dạng bài.
+   - Bộ số liệu: ${chosenNumbers}
+4. GÓC TIẾP CẬN SƯ PHẠM CỦA PHIÊN NÀY:
+   - ${chosenAngle}`;
+
+    return { entropySeed, blueprintText };
+  }
+
   /**
    * Tạo prompt chi tiết từ thông tin giáo viên nhập (Chuyên biệt Môn Toán KNTT 6-9)
    */
-  static buildGenerationPrompt(metadata: ExamMetadata, existingQuestionsToAvoid: string[] = []): string {
-    const entropySeed = Math.random().toString(36).substring(2, 9).toUpperCase() + '_' + Date.now();
+  static buildGenerationPrompt(
+    metadata: ExamMetadata,
+    existingQuestionsToAvoid: string[] = [],
+    variantLabel?: string
+  ): string {
+    const { blueprintText } = this.buildVariationBlueprint(variantLabel);
     const {
       schoolName,
       grade,
@@ -130,13 +229,17 @@ ${metadata.referenceContext.trim()}
     }
 
     const hasCustomSpec = Boolean(
-      (metadata.customSpecContext && metadata.customSpecContext.trim().length >= 20) ||
-      (metadata.customSpecImages && metadata.customSpecImages.length > 0)
+      metadata.matrixInputMode !== 'auto' &&
+      metadata.matrixInputMode !== 'custom' &&
+      ((metadata.customSpecContext && metadata.customSpecContext.trim().length >= 20) ||
+        (metadata.customSpecImages && metadata.customSpecImages.length > 0))
     );
 
     const hasCustomMatrix = Boolean(
-      (metadata.customMatrixContext && metadata.customMatrixContext.trim().length >= 20) ||
-      (metadata.customMatrixImages && metadata.customMatrixImages.length > 0)
+      metadata.matrixInputMode !== 'auto' &&
+      metadata.matrixInputMode !== 'spec' &&
+      ((metadata.customMatrixContext && metadata.customMatrixContext.trim().length >= 20) ||
+        (metadata.customMatrixImages && metadata.customMatrixImages.length > 0))
     );
 
     const p1Count = questionCounts.part1_MCQSingle ?? 12;
@@ -144,6 +247,32 @@ ${metadata.referenceContext.trim()}
     const p3Count = questionCounts.part3_MCQShort ?? 4;
     const p4Count = questionCounts.part4_Essay ?? 2;
     const totalRequiredQuestions = p1Count + p2Count + p3Count + p4Count;
+    const computedExamScores = calculateExamScores(questionCounts);
+    const configuredEssayDetails = computedExamScores.essayDetails;
+
+    const buildEssayPerQuestionSpecBlock = () => {
+      if (p4Count <= 0) return 'Không có phần Tự luận.';
+      const lines = configuredEssayDetails.map((d, idx) => {
+        const subCount = Math.max(1, d.subPartsCount || 1);
+        const subDesc =
+          subCount === 1
+            ? 'ĐÚNG 1 ý duy nhất (câu đơn hoàn chỉnh, KHÔNG tách thành ý a, b)'
+            : `ĐÚNG ${subCount} ý rõ ràng (${Array.from({ length: subCount }, (_, i) => `${String.fromCharCode(97 + i)})`).join(', ')}), mỗi ý xuống dòng bằng '\\n' trong "content", lời giải trong "essayAnswerGuide" giải từng ý tương ứng và mảng "rubric" có ít nhất ${subCount} tiêu chí ứng với từng ý`;
+        const cog = d.cognitiveLevel || 'APPLY';
+        return `    + Câu ${idx + 1} Tự luận ("number": ${idx + 1}): Điểm BẮT BUỘC = ${d.points} điểm | Mức độ BẮT BUỘC: "${cog}" (${getCognitiveLabel(cog)}) | Cấu trúc số ý BẮT BUỘC: ${formatSubPartLabels(subCount)} → ${subDesc}.`;
+      });
+      const distinctPoints = new Set(configuredEssayDetails.map((d) => d.points));
+      const unequalWarning =
+        distinctPoints.size > 1
+          ? `\n    + ⚠️ CẢNH BÁO TỐI QUAN TRỌNG: Giáo viên đã chủ động chia ĐIỂM KHÁC NHAU cho từng câu Tự luận (${configuredEssayDetails
+              .map((d, idx) => `Câu ${idx + 1} = ${d.points}đ`)
+              .join(', ')}). TUYỆT ĐỐI KHÔNG tự ý chia đều điểm giữa các câu! Phải thiết kế độ dài, số ý và thang điểm "rubric" của MỖI câu khớp CHÍNH XÁC với điểm số riêng đó.`
+          : '';
+      return `${lines.join('\n')}
+    + TỔNG ĐIỂM TẤT CẢ ${p4Count} CÂU TỰ LUẬN CỘNG LẠI PHẢI BẰNG CHÍNH XÁC ${computedExamScores.part4Score} ĐIỂM (khớp tổng toàn đề 10.0 điểm).
+    + Với MỖI câu tự luận, trường JSON "points" PHẢI bằng đúng điểm số riêng ở trên và tổng "points" các tiêu chí trong mảng "rubric" PHẢI bằng chính xác điểm số của câu đó!
+    + KHÔNG tự ý ghi lặp nhãn điểm như "(1,5 điểm)" hay "(2 điểm)" ở đầu trường "content" vì giao diện đã tự động hiển thị điểm từ trường "points".${unequalWarning}`;
+    };
 
     const mandatoryQuestionsCountSection = `
 🚨🚨🚨 QUY ĐỊNH BẮT BUỘC VỀ SỐ LƯỢNG CÂU HỎI TRONG MẢNG "questions" (TUYỆT ĐỐI KHÔNG ĐƯỢC CHỈ SINH 1 CÂU MỖI PHẦN):
@@ -203,8 +332,8 @@ Hãy phân tích kỹ từng hàng, từng cột và 3 mức độ đánh giá t
 ${mandatoryQuestionsCountSection}
 `;
     } else {
-      const examScores = calculateExamScores(questionCounts);
-      const essayDetails = examScores.essayDetails;
+      const examScores = computedExamScores;
+      const essayDetails = configuredEssayDetails;
       const advPct = Number(cognitiveRatio?.advanced || 0);
       const remPct = Number(cognitiveRatio?.remember || 0);
       const undPct = Number(cognitiveRatio?.understand || 0);
@@ -257,23 +386,7 @@ ${
           : `
 - Tỷ lệ Vận dụng cao = 0%: Không cần sinh câu "ADVANCED", phân bổ hoàn toàn vào 3 mức REMEMBER, UNDERSTAND, APPLY.`;
 
-      const essayPerQuestionSpecBlock =
-        p4Count > 0
-          ? (() => {
-              const lines = essayDetails.map((d, idx) => {
-                const subCount = Math.max(1, d.subPartsCount || 1);
-                const subDesc =
-                  subCount === 1
-                    ? 'ĐÚNG 1 ý duy nhất (câu đơn hoàn chỉnh, KHÔNG tách thành ý a, b)'
-                    : `ĐÚNG ${subCount} ý rõ ràng (${Array.from({ length: subCount }, (_, i) => `${String.fromCharCode(97 + i)})`).join(', ')}), mỗi ý xuống dòng bằng '\\n' trong "content", lời giải trong "essayAnswerGuide" giải từng ý tương ứng và mảng "rubric" có ít nhất ${subCount} tiêu chí ứng với từng ý`;
-                const cog = d.cognitiveLevel || 'APPLY';
-                return `    + Câu ${idx + 1} Tự luận ("number": ${idx + 1}): Điểm BẮT BUỘC = ${d.points} điểm | Mức độ BẮT BUỘC: "${cog}" (${getCognitiveLabel(cog)}) | Cấu trúc số ý BẮT BUỘC: ${formatSubPartLabels(subCount)} → ${subDesc}.`;
-              });
-              return `${lines.join('\n')}
-    + TỔNG ĐIỂM TẤT CẢ ${p4Count} CÂU TỰ LUẬN CỘNG LẠI PHẢI BẰNG CHÍNH XÁC ${examScores.part4Score} ĐIỂM (khớp tổng toàn đề 10.0 điểm).
-    + Với MỖI câu tự luận, trường "points" PHẢI bằng đúng điểm số riêng ở trên và tổng "points" các tiêu chí trong mảng "rubric" PHẢI bằng chính xác điểm số của câu đó!`;
-            })()
-          : 'Không có phần Tự luận.';
+      const essayPerQuestionSpecBlock = buildEssayPerQuestionSpecBlock();
 
       matrixModeSection = `
 📊 CẤU TRÚC SỐ LƯỢNG CÂU HỎI THEO DẠNG VÀ THANG ĐIỂM CHI TIẾT:
@@ -331,14 +444,11 @@ ${mathConfigSection}
 ${referenceSection}
 ${matrixModeSection}
 
-🎲 YÊU CẦU ĐA DẠNG HÓA & ĐỔI MỚI SỐ LIỆU TOÀN DIỆN (ENTROPY SEED: ${entropySeed}):
-1. TUYỆT ĐỐI KHÔNG sao chép nguyên văn bài tập đã in trong SGK Toán KNTT hay các đề thi trước đó.
-2. BẮT BUỘC ĐỔI MỚI TOÀN BỘ:
-   - Thay đổi các tham số, hệ số và số liệu toán học (tính toán phải ra kết quả chính xác, hợp lí, số đẹp theo trình độ ${normalizedGrade}).
-   - Đổi mới tình huống thực tiễn, tên nhân vật, ngữ cảnh và các phương án gây nhiễu A, B, C, D (các phương án nhiễu phải phản ánh sai lầm thường gặp của học sinh khi tính toán).
+${blueprintText}
 ${existingQuestionsToAvoid && existingQuestionsToAvoid.length > 0 ? `
-⚠️ CÁC CÂU HỎI ĐÃ CÓ TRƯỚC ĐÓ CÙNG KHỐI LỚP (BẮT BUỘC TRÁNH TRÙNG LẶP NỘI DUNG HOẶC SỐ LIỆU):
-${existingQuestionsToAvoid.slice(0, 15).map((q, idx) => `  [${idx + 1}] ${q}`).join('\n')}
+🚫 DANH SÁCH CÂU HỎI ĐÃ XUẤT HIỆN TRONG CÁC ĐỀ TRƯỚC / MÃ ĐỀ KHÁC (${Math.min(existingQuestionsToAvoid.length, 60)} câu — CẤM LẶP LẠI CẢ NỘI DUNG, KHUÔN MẪU LẪN TÌNH HUỐNG):
+- KHÔNG ĐƯỢC sinh câu hỏi có cùng tình huống, cùng biểu thức, hoặc cùng cấu trúc bài toán rồi chỉ thay đổi vài con số so với bất kỳ mục nào dưới đây:
+${existingQuestionsToAvoid.slice(0, 60).map((q, idx) => `  [${idx + 1}] ${q}`).join('\n')}
 ` : ''}
 
 🛑 CẢNH BÁO TỐI QUAN TRỌNG VỀ NỘI DUNG CÂU HỎI & PHƯƠNG ÁN LỰA CHỌN:
@@ -417,79 +527,78 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
     }
   ],
   "questions": [
-    // ⚠️ CHÚ Ý: DƯỚI ĐÂY CHỈ LÀ MẪU MINH HỌA CẤU TRÚC JSON CHO TỪNG PHẦN.
-    // BẠN BẮT BUỘC PHẢI SINH ĐỦ ${p1Count} CÂU PHẦN I, ${p2Count} CÂU LỚN PHẦN II, ${p3Count} CÂU PHẦN III, ${p4Count} CÂU PHẦN IV!
+    // ⚠️ CHÚ Ý: DƯỚI ĐÂY CHỈ LÀ KHUNG CẤU TRÚC JSON (SCHEMA) CHO 4 PHẦN — TUYỆT ĐỐI KHÔNG SAO CHÉP NỘI DUNG GIỮ CHỖ!
+    // BẠN BẮT BUỘC PHẢI TỰ SÁNG TÁC ĐỦ ${p1Count} CÂU PHẦN I, ${p2Count} CÂU LỚN PHẦN II, ${p3Count} CÂU PHẦN III, ${p4Count} CÂU PHẦN IV HOÀN TOÀN MỚI THEO ĐÚNG BÀI HỌC ĐÃ CHỌN!
     {
       "id": "q-1",
       "partType": "PART1",
       "partTitle": "PHẦN I. Câu hỏi trắc nghiệm nhiều phương án lựa chọn",
       "number": 1,
-      "content": "Cho tập hợp $A = \\{x \\in \\mathbb{N} \\mid 8 < x \\le 14\\}$. Số phần tử của tập hợp $A$ là:",
+      "content": "<Đề bài câu hỏi Phần I hoàn toàn mới theo bài học SGK KNTT đã chọn, công thức bọc trong $...$>",
       "cognitiveLevel": "REMEMBER",
-      "points": 0.25,
-      "topic": "Tập hợp",
+      "points": ${questionCounts.part1_PointsPerQuestion ?? 0.25},
+      "topic": "<Tên đơn vị kiến thức khớp với subTopic trong ma trận>",
       "competency": "Năng lực giao tiếp toán học",
       "competencyCode": "NL GTTH",
       "options": [
-        { "key": "A", "content": "$6$" },
-        { "key": "B", "content": "$7$" },
-        { "key": "C", "content": "$5$" },
-        { "key": "D", "content": "$8$" }
+        { "key": "A", "content": "<Phương án A cụ thể>" },
+        { "key": "B", "content": "<Phương án B cụ thể>" },
+        { "key": "C", "content": "<Phương án C cụ thể>" },
+        { "key": "D", "content": "<Phương án D cụ thể>" }
       ],
       "correctOption": "A",
-      "explanation": "Tập hợp $A = \\{9; 10; 11; 12; 13; 14\\}$ gồm $14 - 9 + 1 = 6$ phần tử. Chọn A."
+      "explanation": "<Lời giải chi tiết bằng tiếng Việt sư phạm, không dùng tiếng Anh>"
     },
     {
-      "id": "q-13",
+      "id": "q-p2-1",
       "partType": "PART2",
       "partTitle": "PHẦN II. Câu hỏi trắc nghiệm Đúng/Sai",
       "number": 1,
-      "content": "Cho số tự nhiên $n$. Xét tính đúng sai của các mệnh đề sau:",
+      "content": "<Đề dẫn ngữ cảnh / dữ kiện bài toán Phần II hoàn toàn mới theo bài học đã chọn>",
       "cognitiveLevel": "UNDERSTAND",
-      "points": 1.0,
-      "topic": "Quan hệ chia hết và tính chất",
+      "points": ${questionCounts.part2_PointsPerQuestion ?? 1.0},
+      "topic": "<Tên đơn vị kiến thức khớp với subTopic trong ma trận>",
       "competency": "Năng lực tư duy và lập luận toán học",
       "competencyCode": "NL TDLL",
       "trueFalseStatements": [
-        { "key": "a", "content": "Nếu tổng hai số chia hết cho $5$ thì mỗi số đều chia hết cho $5$", "isCorrect": false },
-        { "key": "b", "content": "Số $135$ có chữ số tận cùng là $5$ nên chia hết cho $5$", "isCorrect": true },
-        { "key": "c", "content": "Số có tổng các chữ số chia hết cho $9$ thì chia hết cho $9$", "isCorrect": true },
-        { "key": "d", "content": "Mọi số chia hết cho $2$ đều là hợp số", "isCorrect": false }
+        { "key": "a", "content": "<Mệnh đề a cụ thể>", "isCorrect": true },
+        { "key": "b", "content": "<Mệnh đề b cụ thể>", "isCorrect": false },
+        { "key": "c", "content": "<Mệnh đề c cụ thể>", "isCorrect": true },
+        { "key": "d", "content": "<Mệnh đề d cụ thể>", "isCorrect": false }
       ],
-      "explanation": "Ý a sai (ví dụ $2 + 3 = 5$). Ý b đúng theo dấu hiệu chia hết cho $5$. Ý c đúng theo dấu hiệu chia hết cho $9$. Ý d sai vì $2$ chia hết cho $2$ nhưng là số nguyên tố."
+      "explanation": "<Giải thích rõ từng ý a, b, c, d bằng tiếng Việt>"
     },
     {
-      "id": "q-15",
+      "id": "q-p3-1",
       "partType": "PART3",
       "partTitle": "PHẦN III. Câu hỏi trắc nghiệm trả lời ngắn",
       "number": 1,
-      "content": "Tìm số tự nhiên $x$ biết $2 \\cdot (x + 10) = 40$.",
+      "content": "<Đề bài câu hỏi trả lời ngắn hoàn toàn mới theo bài học đã chọn>",
       "cognitiveLevel": "${Number(cognitiveRatio?.advanced || 0) > 0 && p4Count === 0 ? 'ADVANCED' : 'APPLY'}",
-      "points": 0.5,
-      "topic": "Thứ tự thực hiện các phép tính",
+      "points": ${questionCounts.part3_PointsPerQuestion ?? 0.25},
+      "topic": "<Tên đơn vị kiến thức khớp với subTopic trong ma trận>",
       "competency": "Năng lực giải quyết vấn đề toán học",
       "competencyCode": "NL GQVĐ",
-      "shortAnswer": "10",
-      "explanation": "$x + 10 = 40 : 2 = 20 \\Rightarrow x = 20 - 10 = 10$."
+      "shortAnswer": "<Đáp số ngắn gọn chính xác>",
+      "explanation": "<Trình bày các bước tính ra đáp số bằng tiếng Việt>"
     },
     {
-      "id": "q-16",
+      "id": "q-p4-1",
       "partType": "PART4",
       "partTitle": "PHẦN IV. Tự luận",
       "number": 1,
-      "content": "Một mảnh vườn hình chữ nhật có chiều dài $25\\text{ m}$, chiều rộng $18\\text{ m}$. Người ta làm một bồn hoa hình thoi ở chính giữa có độ dài hai đường chéo lần lượt là $12\\text{ m}$ và $8\\text{ m}$. Tính diện tích phần đất còn lại của mảnh vườn.",
-      "cognitiveLevel": "${Number(cognitiveRatio?.advanced || 0) > 0 ? 'ADVANCED' : 'APPLY'}",
-      "points": 1.5,
-      "topic": "Chu vi và diện tích của một số tứ giác đã học",
+      "content": "<Đề bài câu hỏi Tự luận hoàn toàn mới, tuân thủ chính xác số ý và mức độ đã cấu hình ở Phần IV>",
+      "cognitiveLevel": "${configuredEssayDetails[0]?.cognitiveLevel || (Number(cognitiveRatio?.advanced || 0) > 0 ? 'ADVANCED' : 'APPLY')}",
+      "points": ${configuredEssayDetails[0]?.points ?? 1.0},
+      "topic": "<Tên đơn vị kiến thức khớp với subTopic trong ma trận>",
       "competency": "Năng lực mô hình hoá toán học",
       "competencyCode": "NL MHH",
-      "essayAnswerGuide": "Diện tích mảnh vườn hình chữ nhật: $25 \\cdot 18 = 450\\text{ (m}^2)$.\nDiện tích bồn hoa hình thoi: $\\frac{1}{2} \\cdot 12 \\cdot 8 = 48\\text{ (m}^2)$.\nDiện tích phần đất còn lại: $450 - 48 = 402\\text{ (m}^2)$.",
+      "essayAnswerGuide": "<Hướng dẫn giải chi tiết từng bước / từng ý bằng tiếng Việt>",
       "rubric": [
-        { "criteria": "Tính diện tích mảnh vườn hình chữ nhật", "points": 0.5, "description": "Tính đúng $25 \\cdot 18 = 450\\text{ m}^2$" },
-        { "criteria": "Tính diện tích bồn hoa hình thoi", "points": 0.5, "description": "Tính đúng $\\frac{1}{2} \\cdot 12 \\cdot 8 = 48\\text{ m}^2$" },
-        { "criteria": "Tính diện tích phần đất còn lại", "points": 0.5, "description": "Tính đúng $450 - 48 = 402\\text{ m}^2$" }
+        { "criteria": "<Tiêu chí chấm bước 1>", "points": ${Math.round(((configuredEssayDetails[0]?.points ?? 1.0) / 2) * 100) / 100}, "description": "<Mô tả chi tiết yêu cầu đạt điểm bước 1>" },
+        { "criteria": "<Tiêu chí chấm bước 2>", "points": ${Math.round(((configuredEssayDetails[0]?.points ?? 1.0) - Math.round(((configuredEssayDetails[0]?.points ?? 1.0) / 2) * 100) / 100) * 100) / 100}, "description": "<Mô tả chi tiết yêu cầu đạt điểm bước 2>" }
       ],
-      "explanation": "Học sinh ghi rõ đơn vị $\\text{m}^2$ và kết luận đầy đủ."
+      "explanation": "<Ghi chú chấm điểm / lưu ý trình bày nếu có>"
     }
   ]
 }
@@ -514,7 +623,8 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
     originalQuestion: Question,
     metadata: ExamMetadata,
     teacherPrompt?: string,
-    existingQuestions: Question[] = []
+    existingQuestions: Question[] = [],
+    extraAvoidTexts: string[] = []
   ): string {
     const normalizedGrade = normalizeKnttGrade(metadata.grade);
     const knttCurriculumSection = buildKnttCurriculumPromptContext(
@@ -524,11 +634,15 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
       metadata.subjectConfig?.selectedKnttLessonIds
     );
 
-    const avoidQuestions = existingQuestions
-      .filter((q) => q.id !== originalQuestion.id)
-      .slice(0, 8)
-      .map((q) => (q.content ? q.content.slice(0, 120) : ''))
-      .filter(Boolean);
+    const avoidQuestions = [
+      ...existingQuestions
+        .filter((q) => q.id !== originalQuestion.id)
+        .map((q) => (q.content ? q.content.trim().slice(0, 140) : ''))
+        .filter(Boolean),
+      ...extraAvoidTexts.map((t) => t.trim().slice(0, 140)).filter(Boolean),
+    ].slice(0, 18);
+
+    const { blueprintText } = this.buildVariationBlueprint('Tái tạo 1 câu hỏi khác biệt hoàn toàn');
 
     let partDesc = '';
     if (originalQuestion.partType === 'PART1') {
@@ -538,11 +652,12 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
     } else if (originalQuestion.partType === 'PART3') {
       partDesc = `Phần III: Trắc nghiệm Trả lời ngắn. Bắt buộc cung cấp trường "shortAnswer" chứa kết quả ngắn gọn.`;
     } else {
-      partDesc = `Phần IV: Tự luận. Bắt buộc cung cấp trường "essayAnswerGuide" (lời giải chi tiết) và mảng "rubric" (thang điểm chi tiết từng bước, tổng điểm bằng ${originalQuestion.points || 1.0}).`;
+      partDesc = `Phần IV: Tự luận. Bắt buộc cung cấp trường "essayAnswerGuide" (lời giải chi tiết) và mảng "rubric" (thang điểm chi tiết từng bước, tổng điểm BẮT BUỘC bằng chính xác ${originalQuestion.points || 1.0}).`;
     }
 
     const entropySeed = Math.random().toString(36).substring(2, 8).toUpperCase() + '_' + Date.now();
-    const halfPts = Math.round((originalQuestion.points || 1.0) * 0.5 * 10) / 10;
+    const halfPts = Math.round((originalQuestion.points || 1.0) * 0.5 * 100) / 100;
+    const secondHalfPts = Math.round(((originalQuestion.points || 1.0) - halfPts) * 100) / 100;
 
     let partSpecificFields = '';
     if (originalQuestion.partType === 'PART1') {
@@ -566,7 +681,7 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
       partSpecificFields = `"essayAnswerGuide": "...",
   "rubric": [
     { "criteria": "...", "points": ${halfPts}, "description": "..." },
-    { "criteria": "...", "points": ${halfPts}, "description": "..." }
+    { "criteria": "...", "points": ${secondHalfPts}, "description": "..." }
   ],`;
     }
 
@@ -575,14 +690,14 @@ YÊU CẦU ĐẦU RA JSON CHÍNH XÁC THEO SCHEMA SAU:
       : '';
 
     const avoidSection = avoidQuestions.length > 0
-      ? `4. CÁC CÂU HỎI KHÁC TRONG ĐỀ (TRÁNH TRÙNG LẶP Ý TƯỞNG):\n- ${avoidQuestions.join('\n- ')}\n`
+      ? `4. CÁC CÂU HỎI KHÁC TRONG ĐỀ VÀ CÁC ĐỀ CŨ (CẤM TRÙNG Ý TƯỞNG, KHUÔN MẪU HOẶC NGỮ CẢNH):\n- ${avoidQuestions.join('\n- ')}\n`
       : '';
 
     const teacherSection = teacherPrompt && teacherPrompt.trim()
       ? `5. YÊU CẦU ĐẶC BIỆT / GỢI Ý CỦA GIÁO VIÊN:\n👉 "${teacherPrompt.trim()}"\n(Hãy ưu tiên đáp ứng chính xác nguyện vọng/yêu cầu này của giáo viên!)`
-      : '5. Hãy tạo câu hỏi Toán mới chất lượng cao, thực tế, bám sát SGK Kết nối tri thức và sáng tạo hơn câu cũ.';
+      : '5. Hãy sáng tác một câu hỏi Toán HOÀN TOÀN MỚI (khác hẳn dạng bài, ngữ cảnh, tên điểm/biến số và số liệu so với câu cũ), chất lượng cao, bám sát SGK Kết nối tri thức.';
 
-    return `YÊU CẦU: BẠN LÀ CHUYÊN GIA MÔN TOÁN THCS THEO SGK KẾT NỐI TRI THỨC VỚI CUỘC SỐNG (GDPT 2018). HÃY TẠO LẠI RIÊNG 1 CÂU HỎI THAY THẾ CHO CÂU HỎI HIỆN TẠI (Entropy: ${entropySeed}).
+    return `YÊU CẦU: BẠN LÀ CHUYÊN GIA MÔN TOÁN THCS THEO SGK KẾT NỐI TRI THỨC VỚI CUỘC SỐNG (GDPT 2018). HÃY TẠO LẠI RIÊNG 1 CÂU HỎI THAY THẾ HOÀN TOÀN KHÁC BIỆT CHO CÂU HỎI HIỆN TẠI (Entropy: ${entropySeed}).
 
 1. THÔNG TIN BỘ MÔN & SÁCH GIÁO KHOA NGUỒN:
 - Môn học: Toán (${normalizedGrade})
@@ -594,14 +709,16 @@ ${knttCurriculumSection}
 2. YÊU CẦU ĐẶC TẢ KỸ THUẬT CỦA CÂU HỎI CẦN TẠO:
 - Hình thức câu hỏi: ${partDesc}
 - Mức độ nhận thức (BẮT BUỘC): ${originalQuestion.cognitiveLevel} (${originalQuestion.cognitiveLevel === 'REMEMBER' ? 'Nhận biết' : originalQuestion.cognitiveLevel === 'UNDERSTAND' ? 'Thông hiểu' : originalQuestion.cognitiveLevel === 'APPLY' ? 'Vận dụng' : 'Vận dụng cao'})
-- Điểm số: ${originalQuestion.points || 0.25} điểm
+- Điểm số (BẮT BUỘC GIỮ CHÍNH XÁC): ${originalQuestion.points || 0.25} điểm
 - Đơn vị kiến thức / Mạch bài: ${originalQuestion.topic || metadata.chapterTitle}
 
-3. NỘI DUNG CÂU HỎI CŨ CẦN THAY THẾ (TUYỆT ĐỐI KHÔNG LẶP LẠI NỘI DUNG NÀY):
+3. NỘI DUNG CÂU HỎI CŨ CẦN THAY THẾ (TUYỆT ĐỐI KHÔNG LẶP LẠI Ý TƯỞNG, NGỮ CẢNH HOẶC KHUÔN MẪU NÀY):
 "${originalQuestion.content}"
 
 ${avoidSection}
 ${teacherSection}
+
+${blueprintText}
 
 6. QUY TẮC CÔNG THỨC TOÁN KNTT & LATEX:
 - Bọc toàn bộ ký hiệu và công thức toán trong $...$. Không bọc chữ tiếng Việt trong $.

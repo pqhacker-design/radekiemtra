@@ -86,12 +86,13 @@ export class ShuffleEngine {
       let currentPart3 = [...part3List];
       let currentPart4 = [...part4List];
 
-      // Đề gốc 101 giữ nguyên order, từ mã 102 trở đi thực hiện đảo
+      // Đề gốc 101 giữ nguyên order, từ mã 102 trở đi thực hiện đảo các phần Trắc nghiệm (I, II, III).
+      // Phần IV (Tự luận) giữ nguyên thứ tự câu 1, 2, 3... để đảm bảo điểm số riêng từng câu (VD: Câu 1 = 1đ, Câu 2 = 2đ)
+      // và tiến trình phân hóa VD -> VDC luôn khớp đúng thiết kế của giáo viên ở mọi mã đề.
       if (index > 0) {
         currentPart1 = shuffleArray(currentPart1);
         currentPart2 = shuffleArray(currentPart2);
         currentPart3 = shuffleArray(currentPart3);
-        currentPart4 = shuffleArray(currentPart4);
       }
 
       const finalQuestionsForCode: Question[] = [];
@@ -218,20 +219,27 @@ export class ShuffleEngine {
     const targetBaseId = getBaseQuestionId(originalQuestion);
     const rootId = targetBaseId || newQuestion.id || `q_${Date.now()}`;
 
+    const isDistinctMultiCode = examPackage.metadata?.multiCodeMode === 'distinct';
+
     // Cập nhật từng mã đề
     const updatedExams: CodeExam[] = examPackage.exams.map((exam, examIdx) => {
       // Tìm vị trí câu hỏi tương ứng trong mã đề này
       const qIndex = exam.questions.findIndex((q) => {
+        if (q.id === originalQuestion.id) {
+          return true;
+        }
         if (q.baseQuestionId && targetBaseId && q.baseQuestionId === targetBaseId) {
           return true;
         }
         if (getBaseQuestionId(q) === targetBaseId) {
           return true;
         }
-        if (q.id === originalQuestion.id) {
-          return true;
-        }
-        if (examIdx === 0 && q.partType === originalQuestion.partType && q.number === originalQuestion.number) {
+        if (
+          !isDistinctMultiCode &&
+          examIdx === 0 &&
+          q.partType === originalQuestion.partType &&
+          q.number === originalQuestion.number
+        ) {
           return true;
         }
         return false;

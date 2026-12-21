@@ -1,4 +1,12 @@
-import { ExamMetadata, MatrixRow, Question, SpecRow, calculateExamScores, normalizeCognitiveLevel } from '../types';
+import {
+  ExamMetadata,
+  MatrixRow,
+  Question,
+  SpecRow,
+  calculateExamScores,
+  normalizeCognitiveLevel,
+  scaleScoresToQuarters,
+} from '../types';
 import { safeJsonParse } from './jsonRepair';
 import { normalizeNewlines, parseRequirementsByLevel, combineRequirementsByLevel, cleanExplanationAndNotes } from '../utils/textUtils';
 import { inferQuestionCompetency } from '../utils/competencyUtils';
@@ -168,11 +176,18 @@ export class ValidationEngine {
       metadata.questionCounts;
 
     const hasCustomMatrix = Boolean(
-      (metadata.customMatrixContext && metadata.customMatrixContext.trim().length >= 20) ||
-      (metadata.customMatrixImages && metadata.customMatrixImages.length > 0) ||
-      (metadata.customSpecContext && metadata.customSpecContext.trim().length >= 20) ||
-      (metadata.customSpecImages && metadata.customSpecImages.length > 0)
+      metadata.matrixInputMode !== 'auto' &&
+      ((metadata.customMatrixContext && metadata.customMatrixContext.trim().length >= 20) ||
+        (metadata.customMatrixImages && metadata.customMatrixImages.length > 0) ||
+        (metadata.customSpecContext && metadata.customSpecContext.trim().length >= 20) ||
+        (metadata.customSpecImages && metadata.customSpecImages.length > 0))
     );
+
+    const configuredScoreSummary = calculateExamScores(metadata.questionCounts);
+    const configuredEssayDetails =
+      !hasCustomMatrix && (metadata.questionCounts.part4_Essay || 0) > 0
+        ? configuredScoreSummary.essayDetails
+        : [];
 
     const part1Questions = rawQuestions.filter((q) => q.partType === 'PART1');
     const part2Questions = rawQuestions.filter((q) => q.partType === 'PART2');
@@ -256,10 +271,6 @@ export class ValidationEngine {
       else if (partType === 'PART3') num = p3Num++;
       else if (partType === 'PART4') num = p4Num++;
 
-      const configuredEssayDetails =
-        !hasCustomMatrix && Array.isArray(metadata.questionCounts.part4_EssayDetails)
-          ? metadata.questionCounts.part4_EssayDetails
-          : [];
       const matchingEssayDetail = partType === 'PART4' ? configuredEssayDetails[num - 1] : undefined;
 
       const normalizedCogLevel =
@@ -330,6 +341,17 @@ export class ValidationEngine {
         }
         if (/^\d+$/.test(resolvedContent) || resolvedContent === 'Nội dung câu hỏi chưa cập nhật.') {
           errors.push(`Câu ${num} (${partType}) thiếu nội dung câu hỏi hoặc AI chỉ trả về số thứ tự ("${resolvedContent}").`);
+        }
+      }
+
+      // Với câu Tự luận (PART4), loại bỏ nhãn điểm thừa do AI tự chèn vào đầu đề bài (VD: "(1,5 điểm) ...")
+      // để tránh mâu thuẫn với điểm số chính xác của câu hỏi
+      if (partType === 'PART4' && resolvedContent) {
+        const strippedContent = resolvedContent
+          .replace(/^\s*(?:Câu\s*\d+\s*)?[\(\[]\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*[\)\]]\s*[:.\-–]?\s*/i, '')
+          .trim();
+        if (strippedContent.length > 0) {
+          resolvedContent = strippedContent;
         }
       }
 
@@ -514,7 +536,7 @@ export class ValidationEngine {
       }
     }
 
-    // 1b. ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI VÀ PHẦN TỰ LUẬN CHÍNH XÁC 10.0 ĐIỂM (ƯU TIÊN ĐIỂM RIÊNG TỪNG CÂU TỰ LUẬN)
+    // 1b. ĐẢM BẢO TỔNG ĐIỂM TOÀN ĐỀ THI VÀ PHẦN TỰ LUẬN KHỚP CHÍNH XÁC ĐIỂM SỐ RIÊNG TỪNG CÂU ĐÃ THIẾT KẾ
     if (part4List.length > 0) {
       const p1Sum = repairedQuestions
         .filter((q) => q.partType === 'PART1')
@@ -527,63 +549,78 @@ export class ValidationEngine {
         .reduce((sum, q) => sum + (q.points || 0), 0);
 
       const targetP4Total = Math.max(0, Math.round((10.0 - (p1Sum + p2Sum + p3Sum)) * 100) / 100);
-      const configuredDetails =
-        !hasCustomMatrix && Array.isArray(metadata.questionCounts.part4_EssayDetails)
-          ? metadata.questionCounts.part4_EssayDetails
-          : [];
+      const configuredDetails = configuredEssayDetails;
 
-      // Nếu giáo viên đã gán điểm riêng từng câu khớp với quỹ điểm Phần IV, giữ chính xác điểm từng câu
-      const configuredSum = configuredDetails
-        .slice(0, part4List.length)
-        .reduce((s, d) => s + (Number(d.points) || 0), 0);
+      if (configuredDetails.length > 0) {
+        const configuredSlice = configuredDetails.slice(0, part4List.length);
+        const configuredSliceSum = configuredSlice.reduce((s, d) => s + (Number(d.points) || 0), 0);
 
-      if (
-        configuredDetails.length >= part4List.length &&
-        Math.abs(configuredSum - targetP4Total) <= 0.01
-      ) {
-        part4List.forEach((q, idx) => {
-          q.points = Math.round((Number(configuredDetails[idx].points) || q.points || 1.0) * 100) / 100;
-        });
+        if (
+          configuredDetails.length >= part4List.length &&
+          (Math.abs(configuredSliceSum - targetP4Total) <= 0.01 ||
+            (part4List.length === configuredDetails.length &&
+              Math.abs(configuredSliceSum - configuredScoreSummary.part4Score) <= 0.01))
+        ) {
+          // Giữ tuyệt đối chính xác điểm từng câu tự luận mà giáo viên đã thiết kế (VD: Câu 1 = 1đ, Câu 2 = 2đ)
+          part4List.forEach((q, idx) => {
+            q.points = Math.round((Number(configuredDetails[idx].points) || q.points || 1.0) * 100) / 100;
+          });
+        } else {
+          // Nếu số câu AI sinh lệch nhẹ với thiết kế -> giữ nguyên tỷ lệ trọng số giữa các câu thay vì chia đều
+          const weights = part4List.map((q, idx) => Number(configuredDetails[idx]?.points) || q.points || 1.0);
+          const scaled = scaleScoresToQuarters(weights, targetP4Total);
+          part4List.forEach((q, idx) => {
+            q.points = scaled[idx] ?? q.points;
+          });
+        }
       } else {
         const currentP4Sum = part4List.reduce((sum, q) => sum + (q.points || 0), 0);
         if (Math.abs(currentP4Sum - targetP4Total) > 0.01) {
-          const examScoreConfig = calculateExamScores(metadata.questionCounts);
-          const configuredAdvPoints = metadata.questionCounts.part4_AdvancedPoints ?? examScoreConfig.advPts;
-          const configuredApplyPoints = examScoreConfig.applyPts;
-
-          let accumulated = 0;
+          const weights = part4List.map((q) => (typeof q.points === 'number' && q.points > 0 ? q.points : 1.0));
+          const scaled = scaleScoresToQuarters(weights, targetP4Total);
           part4List.forEach((q, idx) => {
-            if (idx === part4List.length - 1) {
-              const finalPts = Math.max(0.25, Math.round((targetP4Total - accumulated) * 100) / 100);
-              q.points = finalPts;
-            } else {
-              const customDetailPt = configuredDetails[idx]?.points;
-              const isAdv = q.cognitiveLevel === 'ADVANCED' || (q.cognitiveLevel as any) === 'VDC';
-              const defaultPt = customDetailPt ?? (isAdv ? configuredAdvPoints : configuredApplyPoints);
-              const assignedPt = Math.max(0.25, Math.round((defaultPt || (targetP4Total / part4List.length)) * 100) / 100);
-              q.points = assignedPt;
-              accumulated += assignedPt;
-            }
+            q.points = scaled[idx] ?? q.points;
           });
         }
       }
 
       // Luôn cân bằng lại rubric từng câu tự luận cho khớp tuyệt đối với trường points của câu đó
+      // Ưu tiên làm tròn theo bước 0.25đ chuẩn chấm thi Toán THCS nếu khả thi
       part4List.forEach((q) => {
-        if (Array.isArray(q.rubric) && q.rubric.length > 0) {
+        if (Array.isArray(q.rubric) && q.rubric.length > 0 && typeof q.points === 'number' && q.points > 0) {
           const currentRubricSum = q.rubric.reduce((s, r) => s + (Number(r.points) || 0), 0);
-          if (currentRubricSum > 0 && Math.abs(currentRubricSum - q.points) > 0.01) {
-            const ratio = q.points / currentRubricSum;
-            let rAccum = 0;
-            q.rubric.forEach((r, rIdx) => {
-              if (rIdx === q.rubric!.length - 1) {
-                r.points = Math.max(0.1, Math.round((q.points! - rAccum) * 100) / 100);
-              } else {
-                const p = Math.max(0.1, Math.round((Number(r.points) * ratio) * 100) / 100);
-                r.points = p;
-                rAccum += p;
-              }
-            });
+          if (Math.abs(currentRubricSum - q.points) > 0.01) {
+            const isQuarterMultiple = Math.abs(q.points * 4 - Math.round(q.points * 4)) < 0.001;
+            if (isQuarterMultiple && q.rubric.length * 0.25 <= q.points + 0.001) {
+              const rubricWeights = q.rubric.map((r) => (Number(r.points) > 0 ? Number(r.points) : 0.25));
+              const scaledRubric = scaleScoresToQuarters(rubricWeights, q.points);
+              q.rubric.forEach((r, rIdx) => {
+                r.points = scaledRubric[rIdx] ?? r.points;
+              });
+            } else if (currentRubricSum > 0) {
+              const ratio = q.points / currentRubricSum;
+              let rAccum = 0;
+              q.rubric.forEach((r, rIdx) => {
+                if (rIdx === q.rubric!.length - 1) {
+                  r.points = Math.max(0.1, Math.round((q.points! - rAccum) * 100) / 100);
+                } else {
+                  const p = Math.max(0.1, Math.round(Number(r.points) * ratio * 100) / 100);
+                  r.points = p;
+                  rAccum += p;
+                }
+              });
+            } else {
+              const equalStep = Math.round((q.points / q.rubric.length) * 100) / 100;
+              let rAccum = 0;
+              q.rubric.forEach((r, rIdx) => {
+                if (rIdx === q.rubric!.length - 1) {
+                  r.points = Math.max(0.1, Math.round((q.points! - rAccum) * 100) / 100);
+                } else {
+                  r.points = equalStep;
+                  rAccum += equalStep;
+                }
+              });
+            }
           }
         }
       });
@@ -600,8 +637,112 @@ export class ValidationEngine {
       rawMatrix.some((m: any) => m.subTopic && m.subTopic.trim() !== (rawMatrix[0]?.subTopic || '').trim());
 
     if (hasDifferentiatedMatrix) {
+      const p1Map = new Map<number, number>();
+      const p2Map = new Map<number, number>();
+      const p3Map = new Map<number, number>();
+      const p4Map = new Map<number, number>();
+      repairedQuestions.forEach((q) => {
+        if (q.partType === 'PART1') p1Map.set(q.number, q.points || 0.25);
+        else if (q.partType === 'PART2') p2Map.set(q.number, q.points || 1.0);
+        else if (q.partType === 'PART3') p3Map.set(q.number, q.points || 0.25);
+        else if (q.partType === 'PART4') p4Map.set(q.number, q.points || 1.0);
+      });
+
+      const p2StatementsPerQ = metadata.questionCounts.part2_TFStatementsPerQuestion ?? 4;
+      const defaultP1Pt = metadata.questionCounts.part1_PointsPerQuestion ?? 0.25;
+      const defaultP2Pt = metadata.questionCounts.part2_PointsPerQuestion ?? 1.0;
+      const defaultP3Pt = metadata.questionCounts.part3_PointsPerQuestion ?? 0.25;
+
+      const parseCellTokens = (partObj: any): string[] => {
+        if (!partObj || typeof partObj !== 'object') return [];
+        const vals = [partObj.remember, partObj.understand, partObj.apply, partObj.advanced];
+        const out: string[] = [];
+        for (const v of vals) {
+          if (v === undefined || v === null) continue;
+          const s = String(v).trim();
+          if (!s || s === '-' || s === '0') continue;
+          const parts = s.split(/[,;+\n]/).map((t) => t.trim()).filter(Boolean);
+          for (const tok of parts) {
+            const rangeMatch = tok.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+            if (rangeMatch) {
+              const start = parseInt(rangeMatch[1], 10);
+              const end = parseInt(rangeMatch[2], 10);
+              if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start && end - start < 30) {
+                for (let n = start; n <= end; n++) out.push(String(n));
+                continue;
+              }
+            }
+            out.push(tok);
+          }
+        }
+        return out;
+      };
+
       processedMatrix = rawMatrix.map((m: any, idx: number) => {
-        const rowPts = typeof m.totalPoints === 'number' ? m.totalPoints : 0;
+        const p1Tokens = parseCellTokens(m.part1);
+        const p2Tokens = parseCellTokens(m.part2);
+        const p3Tokens = parseCellTokens(m.part3);
+        const p4Tokens = parseCellTokens(m.part4);
+
+        let computedPts = 0;
+        let hasMatchedAny = false;
+
+        // Phần I
+        p1Tokens.forEach((tok) => {
+          const numMatch = tok.match(/\d+/);
+          if (numMatch) {
+            const n = parseInt(numMatch[0], 10);
+            computedPts += p1Map.get(n) ?? defaultP1Pt;
+            hasMatchedAny = true;
+          }
+        });
+
+        // Phần II (tính theo ý a, b, c, d nếu ghi 1a, 1b; hoặc nguyên câu nếu chỉ ghi 1)
+        p2Tokens.forEach((tok) => {
+          const subMatch = tok.match(/(\d+)\s*[a-f]/i);
+          if (subMatch) {
+            const n = parseInt(subMatch[1], 10);
+            const qFullPt = p2Map.get(n) ?? defaultP2Pt;
+            computedPts += p2StatementsPerQ > 0 ? qFullPt / p2StatementsPerQ : 0.25;
+            hasMatchedAny = true;
+          } else {
+            const numMatch = tok.match(/\d+/);
+            if (numMatch) {
+              const n = parseInt(numMatch[0], 10);
+              computedPts += p2Map.get(n) ?? defaultP2Pt;
+              hasMatchedAny = true;
+            }
+          }
+        });
+
+        // Phần III
+        p3Tokens.forEach((tok) => {
+          const numMatch = tok.match(/\d+/);
+          if (numMatch) {
+            const n = parseInt(numMatch[0], 10);
+            computedPts += p3Map.get(n) ?? defaultP3Pt;
+            hasMatchedAny = true;
+          }
+        });
+
+        // Phần IV: lấy chính xác điểm riêng từng câu Tự luận (tránh trùng nếu cùng 1 câu xuất hiện ở nhiều ý như 1a, 1b)
+        const uniqueP4Nums = new Set<number>();
+        p4Tokens.forEach((tok) => {
+          const numMatch = tok.match(/\d+/);
+          if (numMatch) {
+            const n = parseInt(numMatch[0], 10);
+            if (!Number.isNaN(n) && n > 0) uniqueP4Nums.add(n);
+          }
+        });
+        uniqueP4Nums.forEach((n) => {
+          if (p4Map.has(n)) {
+            computedPts += p4Map.get(n)!;
+            hasMatchedAny = true;
+          }
+        });
+
+        const fallbackPts = typeof m.totalPoints === 'number' ? m.totalPoints : 0;
+        const rowPts = hasMatchedAny ? Math.round(computedPts * 100) / 100 : fallbackPts;
         const totalExamPts = metadata.totalPoints || 10.0;
         const pct = rowPts > 0
           ? Math.round((rowPts / totalExamPts) * 100 * 10) / 10

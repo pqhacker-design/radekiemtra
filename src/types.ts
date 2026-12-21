@@ -140,6 +140,59 @@ export function distributeScoreToQuarters(totalScore: number, count: number): nu
   });
 }
 
+/**
+ * Điều chỉnh điểm các câu Tự luận về đúng targetTotal theo bước 0.25đ
+ * nhưng GIỮ NGUYÊN TỶ LỆ điểm giữa các câu (không chia đều lại nếu giáo viên đã chia khác nhau).
+ */
+export function scaleScoresToQuarters(weights: number[], targetTotal: number): number[] {
+  const count = weights.length;
+  if (count <= 0) return [];
+  const safeTotal = Math.max(0.25 * count, Math.round(targetTotal * 4) / 4);
+  const targetQuarters = Math.max(count, Math.round(safeTotal * 4));
+
+  const cleanWeights = weights.map((w) => (Number.isFinite(w) && w > 0 ? w : 1));
+  const weightSum = cleanWeights.reduce((s, w) => s + w, 0);
+  if (weightSum <= 0) {
+    return distributeScoreToQuarters(safeTotal, count);
+  }
+
+  // Nếu tổng hiện tại đã khớp tuyệt đối (sai số <= 0.01), giữ nguyên 100%
+  if (Math.abs(weightSum - targetTotal) <= 0.01) {
+    return cleanWeights.map((w) => Math.round(w * 100) / 100);
+  }
+
+  // Tính số đơn vị 0.25đ theo tỷ lệ lớn nhất (largest remainder method), tối thiểu 1 quarter (0.25đ)/câu
+  const exactQuarters = cleanWeights.map((w) => (w / weightSum) * targetQuarters);
+  const floors = exactQuarters.map((q) => Math.max(1, Math.floor(q)));
+  let diff = targetQuarters - floors.reduce((s, v) => s + v, 0);
+
+  if (diff > 0) {
+    const order = exactQuarters
+      .map((q, idx) => ({ idx, rem: q - Math.floor(q), weight: cleanWeights[idx] }))
+      .sort((a, b) => b.rem - a.rem || b.weight - a.weight);
+    for (let i = 0; i < diff; i++) {
+      floors[order[i % count].idx] += 1;
+    }
+  } else if (diff < 0) {
+    const order = exactQuarters
+      .map((q, idx) => ({ idx, rem: q - Math.floor(q), cur: floors[idx] }))
+      .sort((a, b) => a.rem - b.rem || b.cur - a.cur);
+    let safety = 0;
+    while (diff < 0 && safety < count * 10) {
+      for (const item of order) {
+        if (diff >= 0) break;
+        if (floors[item.idx] > 1) {
+          floors[item.idx] -= 1;
+          diff += 1;
+        }
+      }
+      safety++;
+    }
+  }
+
+  return floors.map((q) => Math.round(q * 0.25 * 100) / 100);
+}
+
 export function buildDefaultEssayDetails(
   count: number,
   poolScore: number,
@@ -193,28 +246,25 @@ export function syncEssayDetails(
   advPts?: number
 ): EssayQuestionSpec[] {
   if (newCount <= 0) return [];
-  if (!Array.isArray(existing) || existing.length === 0) {
+  if (!Array.isArray(existing)) {
     return buildDefaultEssayDetails(newCount, poolScore, advCount, advPts);
   }
 
   const trimmed = existing.slice(0, newCount).map((item, idx) => ({
     questionNumber: idx + 1,
-    points: Math.max(0.25, Math.round((Number(item.points) || 1.0) * 100) / 100),
+    points: Math.max(0, Math.round((Number(item.points) || 0) * 100) / 100),
     subPartsCount: Math.max(1, Math.min(8, Math.round(Number(item.subPartsCount) || 1))),
     cognitiveLevel: normalizeCognitiveLevel(item.cognitiveLevel || 'APPLY'),
   }));
 
   if (trimmed.length < newCount) {
-    const usedScore = trimmed.reduce((s, it) => s + it.points, 0);
     const extraCount = newCount - trimmed.length;
-    const remScore = Math.max(0.25 * extraCount, Math.round((poolScore - usedScore) * 100) / 100);
-    const extraPts = distributeScoreToQuarters(remScore, extraCount);
     for (let i = 0; i < extraCount; i++) {
-      const pt = extraPts[i] ?? 1.0;
+      // Không tự động chia đều quỹ điểm cho câu mới thêm — để điểm = 0 cho giáo viên tự gán
       trimmed.push({
         questionNumber: trimmed.length + 1,
-        points: pt,
-        subPartsCount: pt >= 1.5 ? 2 : 1,
+        points: 0,
+        subPartsCount: 1,
         cognitiveLevel: 'APPLY',
       });
     }
@@ -336,6 +386,7 @@ export interface ExamMetadata {
   questionCounts: QuestionCounts;
   cognitiveRatio: CognitiveRatio;
   codeCount: number;         // Số mã đề (1, 2, 4, 6, 8, 10, 20, 50, 100)
+  multiCodeMode?: 'shuffle' | 'distinct'; // 'shuffle': Đảo thứ tự câu & đáp án; 'distinct': Sinh câu hỏi khác nhau cho từng mã đề
   subjectConfig?: SubjectConfig; // Cấu hình chi tiết đặc thù môn học
   referenceContext?: string; // Giới hạn kiến thức / Mô tả nội dung bài học chi tiết từ SGK
   referenceImages?: string[]; // Danh sách ảnh đính kèm (SGK, trang sách, ảnh mục lục, v.v...)

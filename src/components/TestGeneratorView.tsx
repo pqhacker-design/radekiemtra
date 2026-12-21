@@ -49,7 +49,6 @@ import {
   SubjectConfig,
   buildDefaultEssayDetails,
   calculateExamScores,
-  distributeScoreToQuarters,
   formatSubPartLabels,
   syncEssayDetails,
 } from '../types';
@@ -341,16 +340,21 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       tpl.defaultP3 !== undefined &&
       tpl.defaultP4 !== undefined
     ) {
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: tpl.defaultP1!,
-        part2_MCQTrueFalse: tpl.defaultP2!,
-        part3_MCQShort: tpl.defaultP3!,
-        part4_Essay: tpl.defaultP4!,
-        part3_PointsPerQuestion: tpl.defaultP3Pts ?? prev.part3_PointsPerQuestion,
-        part4_ApplyPoints: tpl.defaultP4Pts ?? prev.part4_ApplyPoints,
-        part4_AdvancedPoints: tpl.defaultP4Pts ?? prev.part4_AdvancedPoints,
-      }));
+      setQuestionCounts((prev) => {
+        const nextBase: QuestionCounts = {
+          ...prev,
+          part1_MCQSingle: tpl.defaultP1!,
+          part2_MCQTrueFalse: tpl.defaultP2!,
+          part3_MCQShort: tpl.defaultP3!,
+          part4_Essay: tpl.defaultP4!,
+          part3_PointsPerQuestion: tpl.defaultP3Pts ?? prev.part3_PointsPerQuestion,
+          part4_ApplyPoints: tpl.defaultP4Pts ?? prev.part4_ApplyPoints,
+          part4_AdvancedPoints: tpl.defaultP4Pts ?? prev.part4_AdvancedPoints,
+        };
+        const pool = Math.max(0.25 * tpl.defaultP4!, calculateExamScores({ ...nextBase, part4_EssayDetails: undefined }).essayPoolForTen);
+        const details = buildDefaultEssayDetails(tpl.defaultP4!, pool, undefined, tpl.defaultP4Pts);
+        return syncPart4MetaFromDetails(nextBase, details);
+      });
     }
   };
 
@@ -363,51 +367,65 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
 - Phần III (Câu 15a, 15b, 15c, 15d): Đúng 4 câu trả lời ngắn độc lập (2 Biết, 1 Hiểu, 1 Vận dụng - mỗi câu 0.5đ = 2.0đ).
 - Phần IV (Câu 16, 17, 18): Đúng 3 câu tự luận (Câu 16 gồm ý a, b; Câu 17; Câu 18 gồm ý 18.1, 18.2 - Tổng = 3.0đ).
 * YÊU CẦU AI: Ra đủ 100% 18 câu hỏi Toán KNTT trên, không gộp và không bỏ sót bất kỳ câu nào!`;
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: 12,
-        part1_PointsPerQuestion: 0.25,
-        part2_MCQTrueFalse: 2,
-        part2_PointsPerQuestion: 1.0,
-        part3_MCQShort: 4,
-        part3_PointsPerQuestion: 0.5,
-        part4_Essay: 3,
-        part4_ApplyCount: 2,
-        part4_ApplyPoints: 1.0,
-        part4_AdvancedCount: 1,
-        part4_AdvancedPoints: 1.0,
-      }));
+      setQuestionCounts((prev) =>
+        syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_MCQSingle: 12,
+            part1_PointsPerQuestion: 0.25,
+            part2_MCQTrueFalse: 2,
+            part2_PointsPerQuestion: 1.0,
+            part3_MCQShort: 4,
+            part3_PointsPerQuestion: 0.5,
+          },
+          [
+            { questionNumber: 1, points: 1.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 2, points: 1.0, subPartsCount: 1, cognitiveLevel: 'APPLY' },
+            { questionNumber: 3, points: 1.0, subPartsCount: 2, cognitiveLevel: 'ADVANCED' },
+          ]
+        )
+      );
     } else if (type === 'mcq_only') {
       snippet = `\n\n### CẤU TRÚC ĐỀ TOÁN THCS 100% TRẮC NGHIỆM (31 CÂU | TỔNG 10.0 ĐIỂM):
 - Phần I: 20 câu trắc nghiệm 4 lựa chọn (Câu 1-20 | 0.25đ/câu = 5.0đ).
 - Phần II: 3 câu trắc nghiệm Đúng/Sai (Câu 1-3 | mỗi câu 4 ý a,b,c,d = 3.0đ).
 - Phần III: 8 câu trắc nghiệm Trả lời ngắn (Câu 1-8 | 0.25đ/câu = 2.0đ).
 * Phần IV: 0 câu Tự luận.`;
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: 20,
-        part1_PointsPerQuestion: 0.25,
-        part2_MCQTrueFalse: 3,
-        part2_PointsPerQuestion: 1.0,
-        part3_MCQShort: 8,
-        part3_PointsPerQuestion: 0.25,
-        part4_Essay: 0,
-      }));
+      setQuestionCounts((prev) =>
+        syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_MCQSingle: 20,
+            part1_PointsPerQuestion: 0.25,
+            part2_MCQTrueFalse: 3,
+            part2_PointsPerQuestion: 1.0,
+            part3_MCQShort: 8,
+            part3_PointsPerQuestion: 0.25,
+          },
+          []
+        )
+      );
     } else if (type === 'essay_5') {
       snippet = `\n\n### CẤU TRÚC ĐỀ TOÁN THCS 100% TỰ LUẬN (5 CÂU | TỔNG 10.0 ĐIỂM):
 - Phần I, II, III: 0 câu trắc nghiệm.
 - Phần IV (Tự luận): 5 câu (Câu 1-3: Số học / Đại số; Câu 4: Hình học có hình vẽ; Câu 5: Vận dụng thực tế / Nâng cao | mỗi câu 2.0đ = 10.0đ).`;
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: 0,
-        part2_MCQTrueFalse: 0,
-        part3_MCQShort: 0,
-        part4_Essay: 5,
-        part4_ApplyCount: 3,
-        part4_ApplyPoints: 2.0,
-        part4_AdvancedCount: 2,
-        part4_AdvancedPoints: 2.0,
-      }));
+      setQuestionCounts((prev) =>
+        syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_MCQSingle: 0,
+            part2_MCQTrueFalse: 0,
+            part3_MCQShort: 0,
+          },
+          [
+            { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'UNDERSTAND' },
+            { questionNumber: 2, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 3, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 4, points: 2.0, subPartsCount: 2, cognitiveLevel: 'ADVANCED' },
+            { questionNumber: 5, points: 2.0, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+          ]
+        )
+      );
     }
 
     setCustomMatrixContext((prev) => (prev ? prev.trim() + snippet : snippet.trim()));
@@ -605,16 +623,21 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       tpl.defaultP3 !== undefined &&
       tpl.defaultP4 !== undefined
     ) {
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: tpl.defaultP1!,
-        part2_MCQTrueFalse: tpl.defaultP2!,
-        part3_MCQShort: tpl.defaultP3!,
-        part4_Essay: tpl.defaultP4!,
-        part3_PointsPerQuestion: tpl.defaultP3Pts ?? prev.part3_PointsPerQuestion,
-        part4_ApplyPoints: tpl.defaultP4Pts ?? prev.part4_ApplyPoints,
-        part4_AdvancedPoints: tpl.defaultP4Pts ?? prev.part4_AdvancedPoints,
-      }));
+      setQuestionCounts((prev) => {
+        const nextBase: QuestionCounts = {
+          ...prev,
+          part1_MCQSingle: tpl.defaultP1!,
+          part2_MCQTrueFalse: tpl.defaultP2!,
+          part3_MCQShort: tpl.defaultP3!,
+          part4_Essay: tpl.defaultP4!,
+          part3_PointsPerQuestion: tpl.defaultP3Pts ?? prev.part3_PointsPerQuestion,
+          part4_ApplyPoints: tpl.defaultP4Pts ?? prev.part4_ApplyPoints,
+          part4_AdvancedPoints: tpl.defaultP4Pts ?? prev.part4_AdvancedPoints,
+        };
+        const pool = Math.max(0.25 * tpl.defaultP4!, calculateExamScores({ ...nextBase, part4_EssayDetails: undefined }).essayPoolForTen);
+        const details = buildDefaultEssayDetails(tpl.defaultP4!, pool, undefined, tpl.defaultP4Pts);
+        return syncPart4MetaFromDetails(nextBase, details);
+      });
     }
   };
 
@@ -627,20 +650,24 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
 - Phần III (Câu 15a, 15b, 15c, 15d): Đúng 4 câu trả lời ngắn độc lập (2 Biết, 1 Hiểu, 1 Vận dụng - mỗi câu 0.5đ = 2.0đ).
 - Phần IV (Câu 16, 17, 18): Đúng 3 câu tự luận (Câu 16 gồm ý a, b; Câu 17; Câu 18 gồm ý 18.1, 18.2 - Tổng = 3.0đ).
 * YÊU CẦU AI: Ra đủ 100% 18 câu hỏi Toán KNTT trên khớp với từng Yêu cầu cần đạt (YCCĐ) trong Bảng đặc tả, không gộp và không bỏ sót!`;
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: 12,
-        part1_PointsPerQuestion: 0.25,
-        part2_MCQTrueFalse: 2,
-        part2_PointsPerQuestion: 1.0,
-        part3_MCQShort: 4,
-        part3_PointsPerQuestion: 0.5,
-        part4_Essay: 3,
-        part4_ApplyCount: 2,
-        part4_ApplyPoints: 1.0,
-        part4_AdvancedCount: 1,
-        part4_AdvancedPoints: 1.0,
-      }));
+      setQuestionCounts((prev) =>
+        syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_MCQSingle: 12,
+            part1_PointsPerQuestion: 0.25,
+            part2_MCQTrueFalse: 2,
+            part2_PointsPerQuestion: 1.0,
+            part3_MCQShort: 4,
+            part3_PointsPerQuestion: 0.5,
+          },
+          [
+            { questionNumber: 1, points: 1.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 2, points: 1.0, subPartsCount: 1, cognitiveLevel: 'APPLY' },
+            { questionNumber: 3, points: 1.0, subPartsCount: 2, cognitiveLevel: 'ADVANCED' },
+          ]
+        )
+      );
     } else if (type === 'mcq_only') {
       snippet = `\n\n### CẤU TRÚC ĐỀ TOÁN THCS 100% TRẮC NGHIỆM BÁM SÁT BẢNG ĐẶC TẢ (31 CÂU | TỔNG 10.0 ĐIỂM):
 - Phần I: 20 câu trắc nghiệm 4 lựa chọn (Câu 1-20 | 0.25đ/câu = 5.0đ).
@@ -648,31 +675,41 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
 - Phần III: 8 câu trắc nghiệm Trả lời ngắn (Câu 1-8 | 0.25đ/câu = 2.0đ).
 * Phần IV: 0 câu Tự luận.
 * YÊU CẦU AI: Mỗi câu hỏi đo lường chính xác 1 Yêu cầu cần đạt trong Bảng đặc tả SGK Toán KNTT.`;
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: 20,
-        part1_PointsPerQuestion: 0.25,
-        part2_MCQTrueFalse: 3,
-        part2_PointsPerQuestion: 1.0,
-        part3_MCQShort: 8,
-        part3_PointsPerQuestion: 0.25,
-        part4_Essay: 0,
-      }));
+      setQuestionCounts((prev) =>
+        syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_MCQSingle: 20,
+            part1_PointsPerQuestion: 0.25,
+            part2_MCQTrueFalse: 3,
+            part2_PointsPerQuestion: 1.0,
+            part3_MCQShort: 8,
+            part3_PointsPerQuestion: 0.25,
+          },
+          []
+        )
+      );
     } else if (type === 'essay_5') {
       snippet = `\n\n### CẤU TRÚC ĐỀ TOÁN THCS 100% TỰ LUẬN BÁM SÁT BẢNG ĐẶC TẢ (5 CÂU | TỔNG 10.0 ĐIỂM):
 - Phần I, II, III: 0 câu trắc nghiệm.
 - Phần IV (Tự luận): 5 câu (Câu 1-3: Số học / Đại số; Câu 4: Hình học có hình vẽ; Câu 5: Vận dụng thực tế / Nâng cao | mỗi câu 2.0đ = 10.0đ).`;
-      setQuestionCounts((prev) => ({
-        ...prev,
-        part1_MCQSingle: 0,
-        part2_MCQTrueFalse: 0,
-        part3_MCQShort: 0,
-        part4_Essay: 5,
-        part4_ApplyCount: 3,
-        part4_ApplyPoints: 2.0,
-        part4_AdvancedCount: 2,
-        part4_AdvancedPoints: 2.0,
-      }));
+      setQuestionCounts((prev) =>
+        syncPart4MetaFromDetails(
+          {
+            ...prev,
+            part1_MCQSingle: 0,
+            part2_MCQTrueFalse: 0,
+            part3_MCQShort: 0,
+          },
+          [
+            { questionNumber: 1, points: 2.0, subPartsCount: 2, cognitiveLevel: 'UNDERSTAND' },
+            { questionNumber: 2, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 3, points: 2.0, subPartsCount: 2, cognitiveLevel: 'APPLY' },
+            { questionNumber: 4, points: 2.0, subPartsCount: 2, cognitiveLevel: 'ADVANCED' },
+            { questionNumber: 5, points: 2.0, subPartsCount: 1, cognitiveLevel: 'ADVANCED' },
+          ]
+        )
+      );
     }
 
     setCustomSpecContext((prev) => (prev ? prev.trim() + snippet : snippet.trim()));
@@ -795,8 +832,9 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     advanced: 10,
   });
 
-  // 5. Số mã đề
+  // 5. Số mã đề & chế độ sinh nhiều mã đề
   const [codeCount, setCodeCount] = useState(4);
+  const [multiCodeMode, setMultiCodeMode] = useState<'shuffle' | 'distinct'>('shuffle');
   // 6. Tùy chọn định dạng ma trận xuất ra (Mặc định: 'cv7991' - Công văn 7991/BGDĐT là chính)
   const [matrixOutputFormat, setMatrixOutputFormat] = useState<'cv7991' | 'classic' | 'both'>('cv7991');
   const [errorMsg, setErrorMsg] = useState('');
@@ -805,7 +843,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
   const syncPart4MetaFromDetails = (prev: QuestionCounts, details: EssayQuestionSpec[]): QuestionCounts => {
     const normalized = details.map((d, idx) => ({
       questionNumber: idx + 1,
-      points: Math.max(0.25, Math.round((Number(d.points) || 0.5) * 100) / 100),
+      points: Math.max(0, Math.round((Number(d.points) || 0) * 100) / 100),
       subPartsCount: Math.max(1, Math.min(8, Math.round(Number(d.subPartsCount) || 1))),
       cognitiveLevel: (d.cognitiveLevel || 'APPLY') as CognitiveLevel,
     }));
@@ -890,22 +928,6 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
     setQuestionCounts((prev) => {
       const scores = calculateExamScores(prev);
       const nextDetails = scores.essayDetails.filter((_, idx) => idx !== index);
-      return syncPart4MetaFromDetails(prev, nextDetails);
-    });
-  };
-
-  // Chia đều quỹ điểm còn lại (10 - tổng Trắc nghiệm) cho tất cả các câu Tự luận theo bước 0.25đ
-  const handleDistributeEssayPool = () => {
-    setQuestionCounts((prev) => {
-      const scores = calculateExamScores(prev);
-      const count = prev.part4_Essay || 0;
-      if (count <= 0) return prev;
-      const pool = Math.max(0.25 * count, scores.essayPoolForTen);
-      const distributedPts = distributeScoreToQuarters(pool, count);
-      const nextDetails = scores.essayDetails.map((item, idx) => ({
-        ...item,
-        points: distributedPts[idx] ?? item.points,
-      }));
       return syncPart4MetaFromDetails(prev, nextDetails);
     });
   };
@@ -1055,6 +1077,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
 
     if (meta.cognitiveRatio) setCognitiveRatio(meta.cognitiveRatio);
     if (typeof meta.codeCount === 'number') setCodeCount(meta.codeCount);
+    setMultiCodeMode(meta.multiCodeMode === 'distinct' ? 'distinct' : 'shuffle');
     if (meta.matrixOutputFormat) setMatrixOutputFormat(meta.matrixOutputFormat);
   };
 
@@ -1138,6 +1161,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       advanced: 10,
     });
     setCodeCount(4);
+    setMultiCodeMode('shuffle');
     setMatrixOutputFormat('cv7991');
     setErrorMsg('');
     setRestoredToast('Đã làm mới thông số — Sẵn sàng soạn đề mới hoàn toàn!');
@@ -1178,6 +1202,11 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       resolvedMatrixInputMode = 'auto';
     }
 
+    const normalizedQuestionCounts = syncPart4MetaFromDetails(
+      questionCounts,
+      calculateExamScores(questionCounts).essayDetails
+    );
+
     const currentMeta: ExamMetadata = {
       schoolName,
       departmentName,
@@ -1192,17 +1221,18 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       totalPoints,
       curriculum,
       examMode,
-      questionCounts,
+      questionCounts: normalizedQuestionCounts,
       cognitiveRatio,
       codeCount,
+      multiCodeMode: codeCount > 1 ? multiCodeMode : 'shuffle',
       subjectConfig,
       referenceContext,
       referenceImages,
       matrixInputMode: resolvedMatrixInputMode,
-      customMatrixContext: hasValidMatrix ? customMatrixContext.trim() : undefined,
-      customMatrixImages: customMatrixImages.length > 0 ? customMatrixImages : undefined,
-      customSpecContext: hasValidSpec ? customSpecContext.trim() : undefined,
-      customSpecImages: customSpecImages.length > 0 ? customSpecImages : undefined,
+      customMatrixContext: resolvedMatrixInputMode === 'custom' && hasValidMatrix ? customMatrixContext.trim() : undefined,
+      customMatrixImages: resolvedMatrixInputMode === 'custom' && customMatrixImages.length > 0 ? customMatrixImages : undefined,
+      customSpecContext: resolvedMatrixInputMode === 'spec' && hasValidSpec ? customSpecContext.trim() : undefined,
+      customSpecImages: resolvedMatrixInputMode === 'spec' && customSpecImages.length > 0 ? customSpecImages : undefined,
       matrixOutputFormat,
     };
     StorageEngine.saveLastGeneratorState(currentMeta);
@@ -1216,62 +1246,14 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
   // Tính toán tổng điểm hiện tại
   const currentScores = calculateExamScores(questionCounts);
 
-  // Tự động cân bằng tổng điểm các phần về tròn 10.0 điểm
+  // Tự động cân bằng mặc định điểm Trắc nghiệm (KHÔNG can thiệp hoặc chia đều điểm Phần IV Tự luận)
   const handleAutoBalance = () => {
-    setQuestionCounts((prev) => {
-      const p1Count = prev.part1_MCQSingle || 0;
-      const p2Count = prev.part2_MCQTrueFalse || 0;
-      const p3Count = prev.part3_MCQShort || 0;
-      const p4Count = prev.part4_Essay || 0;
-
-      const p1Pts = prev.part1_PointsPerQuestion ?? 0.25;
-      const p2Pts = prev.part2_PointsPerQuestion ?? 1.0;
-      const p3Pts = prev.part3_PointsPerQuestion ?? 0.25;
-
-      const mcqScore = p1Count * p1Pts + p2Count * p2Pts + p3Count * p3Pts;
-
-      if (p4Count > 0) {
-        let remainingP4 = Math.round((10.0 - mcqScore) * 100) / 100;
-        let resolvedP1Pts = p1Pts;
-        let resolvedP2Pts = p2Pts;
-        let resolvedP3Pts = p3Pts;
-
-        if (remainingP4 < 0.25 * p4Count) {
-          resolvedP1Pts = 0.25;
-          resolvedP2Pts = 1.0;
-          resolvedP3Pts = 0.25;
-          remainingP4 = Math.max(
-            0.25 * p4Count,
-            Math.round((10.0 - (p1Count * resolvedP1Pts + p2Count * resolvedP2Pts + p3Count * resolvedP3Pts)) * 100) / 100
-          );
-        }
-
-        const existingScores = calculateExamScores(prev);
-        const distributedPts = distributeScoreToQuarters(remainingP4, p4Count);
-        const updatedDetails = existingScores.essayDetails.map((item, idx) => ({
-          ...item,
-          questionNumber: idx + 1,
-          points: distributedPts[idx] ?? item.points,
-        }));
-
-        return syncPart4MetaFromDetails(
-          {
-            ...prev,
-            part1_PointsPerQuestion: resolvedP1Pts,
-            part2_PointsPerQuestion: resolvedP2Pts,
-            part3_PointsPerQuestion: resolvedP3Pts,
-          },
-          updatedDetails
-        );
-      } else {
-        return {
-          ...prev,
-          part1_PointsPerQuestion: 0.25,
-          part2_PointsPerQuestion: 1.0,
-          part3_PointsPerQuestion: 0.25,
-        };
-      }
-    });
+    setQuestionCounts((prev) => ({
+      ...prev,
+      part1_PointsPerQuestion: 0.25,
+      part2_PointsPerQuestion: 1.0,
+      part3_PointsPerQuestion: 0.25,
+    }));
   };
 
   // Hàm cập nhật tỷ lệ % (tự động đồng bộ câu VDC trong part4_EssayDetails nếu đang có Tự luận)
@@ -1378,6 +1360,32 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
 
     const normalizedGrade = normalizeKnttGrade(grade);
 
+    const normalizedQuestionCounts = syncPart4MetaFromDetails(
+      questionCounts,
+      currentScores.essayDetails
+    );
+
+    const hasCustomSpecContent = Boolean(
+      (customSpecContext && customSpecContext.trim().length >= 20) ||
+      (customSpecImages && customSpecImages.length > 0)
+    );
+
+    const hasCustomMatrixContent = Boolean(
+      (customMatrixContext && customMatrixContext.trim().length >= 20) ||
+      (customMatrixImages && customMatrixImages.length > 0)
+    );
+
+    let resolvedMatrixInputMode: MatrixInputMode = matrixInputMode;
+    if (resolvedMatrixInputMode === 'custom' && !hasCustomMatrixContent) {
+      resolvedMatrixInputMode = 'auto';
+    } else if (resolvedMatrixInputMode === 'spec' && !hasCustomSpecContent) {
+      resolvedMatrixInputMode = 'auto';
+    }
+
+    const isCustomMatrixMode = resolvedMatrixInputMode === 'custom' && hasCustomMatrixContent;
+    const isCustomSpecMode = resolvedMatrixInputMode === 'spec' && hasCustomSpecContent;
+    const hasCustomMatrixOrSpec = isCustomMatrixMode || isCustomSpecMode;
+
     if (!settings.customApiKey || !settings.customApiKey.trim()) {
       setPendingMetadata({
         schoolName,
@@ -1393,40 +1401,22 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
         totalPoints,
         curriculum: KNTT_CURRICULUM_NAME,
         examMode,
-        questionCounts,
+        questionCounts: normalizedQuestionCounts,
         cognitiveRatio,
         codeCount,
+        multiCodeMode: codeCount > 1 ? multiCodeMode : 'shuffle',
         subjectConfig: { ...subjectConfig, strictKnttTextbookOnly: true },
         referenceContext,
         referenceImages,
-        matrixInputMode,
-        customMatrixContext: customMatrixContext.trim() || undefined,
-        customMatrixImages: customMatrixImages.length > 0 ? customMatrixImages : undefined,
-        customSpecContext: customSpecContext.trim() || undefined,
-        customSpecImages: customSpecImages.length > 0 ? customSpecImages : undefined,
+        matrixInputMode: resolvedMatrixInputMode,
+        customMatrixContext: isCustomMatrixMode ? customMatrixContext.trim() : undefined,
+        customMatrixImages: isCustomMatrixMode && customMatrixImages.length > 0 ? customMatrixImages : undefined,
+        customSpecContext: isCustomSpecMode ? customSpecContext.trim() : undefined,
+        customSpecImages: isCustomSpecMode && customSpecImages.length > 0 ? customSpecImages : undefined,
         matrixOutputFormat,
       });
       setShowApiKeyModal(true);
       return;
-    }
-
-    const hasCustomSpec = Boolean(
-      (customSpecContext && customSpecContext.trim().length >= 20) ||
-      (customSpecImages && customSpecImages.length > 0)
-    );
-
-    const hasCustomMatrix = Boolean(
-      (customMatrixContext && customMatrixContext.trim().length >= 20) ||
-      (customMatrixImages && customMatrixImages.length > 0)
-    );
-
-    const hasCustomMatrixOrSpec = hasCustomMatrix || hasCustomSpec;
-
-    let resolvedMatrixInputMode: MatrixInputMode = matrixInputMode;
-    if (resolvedMatrixInputMode === 'custom' && !hasCustomMatrix) {
-      resolvedMatrixInputMode = 'auto';
-    } else if (resolvedMatrixInputMode === 'spec' && !hasCustomSpec) {
-      resolvedMatrixInputMode = 'auto';
     }
 
     if (!hasCustomMatrixOrSpec) {
@@ -1436,19 +1426,33 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       }
 
       const totalQuestionsSum =
-        questionCounts.part1_MCQSingle +
-        questionCounts.part2_MCQTrueFalse +
-        questionCounts.part3_MCQShort +
-        questionCounts.part4_Essay;
+        normalizedQuestionCounts.part1_MCQSingle +
+        normalizedQuestionCounts.part2_MCQTrueFalse +
+        normalizedQuestionCounts.part3_MCQShort +
+        normalizedQuestionCounts.part4_Essay;
 
       if (totalQuestionsSum <= 0) {
         setErrorMsg('Tổng số câu hỏi phải lớn hơn 0.');
         return;
       }
 
+      if (normalizedQuestionCounts.part4_Essay > 0) {
+        const unassignedIdx = (normalizedQuestionCounts.part4_EssayDetails || []).findIndex(
+          (d) => !d.points || d.points <= 0
+        );
+        if (unassignedIdx !== -1) {
+          setErrorMsg(
+            `Câu Tự luận số ${unassignedIdx + 1} chưa được gán điểm. Vui lòng tự nhập điểm (> 0) cho từng câu Tự luận ở Phần IV.`
+          );
+          return;
+        }
+      }
+
       if (Math.abs(currentScores.totalScore - 10.0) > 0.01) {
         setErrorMsg(
-          `Tổng điểm các phần hiện tại là ${currentScores.totalScore} điểm. Yêu cầu cấu hình các phần sao cho tổng điểm phải đúng 10.0 điểm! (Vui lòng bấm nút "Tự động cân bằng 10 điểm" để tự điều chỉnh).`
+          normalizedQuestionCounts.part4_Essay > 0
+            ? `Tổng điểm các phần hiện tại là ${currentScores.totalScore}/10 điểm (Phần IV đang gán ${currentScores.part4Score}đ / Quỹ ${currentScores.essayPoolForTen}đ). Vui lòng tự điều chỉnh điểm từng câu Tự luận ở Phần IV sao cho tổng toàn đề đạt đúng 10.0 điểm!`
+            : `Tổng điểm các phần hiện tại là ${currentScores.totalScore} điểm. Yêu cầu cấu hình các phần sao cho tổng điểm phải đúng 10.0 điểm! (Vui lòng bấm nút "Tự động cân bằng 10 điểm" để tự điều chỉnh).`
         );
         return;
       }
@@ -1468,17 +1472,18 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
       totalPoints,
       curriculum: KNTT_CURRICULUM_NAME,
       examMode,
-      questionCounts,
+      questionCounts: normalizedQuestionCounts,
       cognitiveRatio,
       codeCount,
+      multiCodeMode: codeCount > 1 ? multiCodeMode : 'shuffle',
       subjectConfig: { ...subjectConfig, strictKnttTextbookOnly: true },
       referenceContext,
       referenceImages,
       matrixInputMode: resolvedMatrixInputMode,
-      customMatrixContext: hasCustomMatrix ? customMatrixContext.trim() : undefined,
-      customMatrixImages: customMatrixImages.length > 0 ? customMatrixImages : undefined,
-      customSpecContext: hasCustomSpec ? customSpecContext.trim() : undefined,
-      customSpecImages: customSpecImages.length > 0 ? customSpecImages : undefined,
+      customMatrixContext: isCustomMatrixMode ? customMatrixContext.trim() : undefined,
+      customMatrixImages: isCustomMatrixMode && customMatrixImages.length > 0 ? customMatrixImages : undefined,
+      customSpecContext: isCustomSpecMode ? customSpecContext.trim() : undefined,
+      customSpecImages: isCustomSpecMode && customSpecImages.length > 0 ? customSpecImages : undefined,
       matrixOutputFormat,
     };
 
@@ -2960,23 +2965,39 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
             </div>
           )}
 
-          {/* Banner thông báo nếu chưa đủ hoặc vượt quá 10 điểm + Nút Tự động cân bằng */}
+          {/* Banner thông báo nếu chưa đủ hoặc vượt quá 10 điểm */}
           {!isCustomMatrixActive && Math.abs(currentScores.totalScore - 10.0) >= 0.01 && (
             <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
               <div className="flex items-center space-x-2">
                 <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 <span>
-                  Tổng điểm hiện tại: <strong>{currentScores.totalScore} điểm</strong>. Quy định yêu cầu tổng điểm tất cả các phần phải bằng đúng <strong>10.0 điểm</strong>!
+                  Tổng điểm hiện tại: <strong>{currentScores.totalScore} điểm</strong>.{' '}
+                  {questionCounts.part4_Essay > 0 ? (
+                    <>
+                      Quỹ điểm Phần IV cần đủ <strong>{currentScores.essayPoolForTen} điểm</strong> (hiện đã gán{' '}
+                      <strong>{currentScores.part4Score} điểm</strong> —{' '}
+                      {currentScores.essayPoolForTen - currentScores.part4Score > 0
+                        ? `còn thiếu ${Math.round((currentScores.essayPoolForTen - currentScores.part4Score) * 100) / 100}đ`
+                        : `đang thừa ${Math.round((currentScores.part4Score - currentScores.essayPoolForTen) * 100) / 100}đ`}
+                      ). Vui lòng tự gán điểm cho từng câu Tự luận ở bảng bên dưới!
+                    </>
+                  ) : (
+                    <>
+                      Quy định yêu cầu tổng điểm tất cả các phần phải bằng đúng <strong>10.0 điểm</strong>!
+                    </>
+                  )}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={handleAutoBalance}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-bold rounded-lg shadow-xs transition-all shrink-0 flex items-center space-x-1"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Tự động cân bằng 10 điểm</span>
-              </button>
+              {questionCounts.part4_Essay === 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoBalance}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-bold rounded-lg shadow-xs transition-all shrink-0 flex items-center space-x-1 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Cân bằng mặc định</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -3290,8 +3311,10 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
             )}
           </div>
 
-          {/* Bảng cấu hình chi tiết từng câu Tự luận (Điểm số riêng + Số ý + Mức độ nhận thức) */}
-          {examMode !== 'MCQ_ONLY' && questionCounts.part4_Essay > 0 && (
+          {/* Bảng cấu hình chi tiết từng câu Tự luận (Giáo viên tự gán điểm số riêng + Số ý + Mức độ nhận thức) */}
+          {examMode !== 'MCQ_ONLY' && questionCounts.part4_Essay > 0 && (() => {
+            const p4Delta = Math.round((currentScores.essayPoolForTen - currentScores.part4Score) * 100) / 100;
+            return (
             <div className="mt-2 p-4 sm:p-5 rounded-2xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/35 dark:bg-slate-800/40 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-200/60 dark:border-slate-700/80 pb-3">
                 <div>
@@ -3300,29 +3323,27 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                     <span>Cấu Hình Chi Tiết Từng Câu Tự Luận (Phần IV)</span>
                   </h4>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                    Chọn điểm số riêng, số lượng ý (a, b, c...) và mức độ nhận thức cho từng câu tự luận. AI sẽ ra đề và chia thang điểm Rubric khớp chính xác.
+                    Giáo viên tự gán điểm số riêng, số lượng ý (a, b, c...) và mức độ nhận thức cho từng câu (hệ thống không tự chia đều quỹ điểm).
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
-                      Math.abs(currentScores.part4Score - currentScores.essayPoolForTen) < 0.01
+                      Math.abs(p4Delta) < 0.01
                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                        : p4Delta > 0
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                        : 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-300 dark:border-rose-800'
                     }`}
                   >
-                    Tổng Phần IV: {currentScores.part4Score}đ / Quỹ {currentScores.essayPoolForTen}đ
+                    Đã gán: {currentScores.part4Score}đ / Quỹ {currentScores.essayPoolForTen}đ
+                    {Math.abs(p4Delta) < 0.01
+                      ? ' ✓'
+                      : p4Delta > 0
+                      ? ` (Còn ${p4Delta}đ chưa gán)`
+                      : ` (Thừa ${Math.abs(p4Delta)}đ)`}
                   </span>
-
-                  <button
-                    type="button"
-                    onClick={handleDistributeEssayPool}
-                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-300 border border-teal-300 dark:border-teal-700 text-xs font-bold transition-colors cursor-pointer flex items-center space-x-1"
-                  >
-                    <Calculator className="w-3.5 h-3.5" />
-                    <span>Chia đều quỹ điểm</span>
-                  </button>
 
                   {questionCounts.part4_Essay < 12 && (
                     <button
@@ -3338,10 +3359,16 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {currentScores.essayDetails.map((item, idx) => (
+                {currentScores.essayDetails.map((item, idx) => {
+                  const isUnassigned = !item.points || item.points <= 0;
+                  return (
                   <div
                     key={idx}
-                    className="p-3 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/80 shadow-2xs space-y-2.5"
+                    className={`p-3 rounded-xl bg-white dark:bg-slate-900/90 border shadow-2xs space-y-2.5 ${
+                      isUnassigned
+                        ? 'border-amber-400 dark:border-amber-600 ring-1 ring-amber-300/60 dark:ring-amber-700/50'
+                        : 'border-slate-200 dark:border-slate-700/80'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center space-x-2">
@@ -3354,8 +3381,14 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                       </div>
 
                       <div className="flex items-center space-x-1.5">
-                        <span className="text-xs font-black text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 px-2 py-0.5 rounded-md border border-teal-200/80 dark:border-teal-800">
-                          {item.points.toFixed(2).replace(/\.00$/, '.0')}đ
+                        <span
+                          className={`text-xs font-black px-2 py-0.5 rounded-md border ${
+                            isUnassigned
+                              ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700'
+                              : 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border-teal-200/80 dark:border-teal-800'
+                          }`}
+                        >
+                          {isUnassigned ? 'Chưa gán điểm' : `${item.points.toFixed(2).replace(/\.00$/, '.0')}đ`}
                         </span>
                         <button
                           type="button"
@@ -3379,7 +3412,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                             type="button"
                             onClick={() =>
                               updateEssayQuestionDetail(idx, {
-                                points: Math.max(0.25, Math.round((item.points - 0.25) * 100) / 100),
+                                points: Math.max(0, Math.round((item.points - 0.25) * 100) / 100),
                               })
                             }
                             className="w-7 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center font-bold cursor-pointer shrink-0"
@@ -3388,15 +3421,21 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                           </button>
                           <input
                             type="number"
-                            min={0.25}
+                            min={0}
                             max={10}
                             step={0.25}
-                            value={item.points}
+                            placeholder="0"
+                            value={item.points === 0 ? '' : item.points}
                             onChange={(e) => {
-                              const parsed = parseFloat(e.target.value);
-                              if (!Number.isNaN(parsed) && parsed > 0) {
+                              const raw = e.target.value.trim();
+                              if (raw === '') {
+                                updateEssayQuestionDetail(idx, { points: 0 });
+                                return;
+                              }
+                              const parsed = parseFloat(raw);
+                              if (!Number.isNaN(parsed) && parsed >= 0) {
                                 updateEssayQuestionDetail(idx, {
-                                  points: Math.min(10, Math.max(0.25, Math.round(parsed * 100) / 100)),
+                                  points: Math.min(10, Math.max(0, Math.round(parsed * 100) / 100)),
                                 });
                               }
                             }}
@@ -3465,10 +3504,12 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* 6. Mức độ nhận thức (Thanh kéo %) */}
@@ -3594,7 +3635,7 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
           <div className="flex items-center space-x-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <Copy className="w-5 h-5 text-teal-600 dark:text-teal-400" />
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              7. Số Lượng Mã Đề Cần Sinh (Đảo Câu Hỏi & Đáp Án)
+              7. Số Lượng Mã Đề & Cách Tạo Nhiều Mã Đề
             </h3>
           </div>
 
@@ -3626,6 +3667,55 @@ export const TestGeneratorView: React.FC<TestGeneratorViewProps> = ({
               />
             </div>
           </div>
+
+          {codeCount > 1 && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Phương thức tạo {codeCount} mã đề (101 → {100 + codeCount}):
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMultiCodeMode('shuffle')}
+                  className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    multiCodeMode === 'shuffle'
+                      ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 ring-1 ring-teal-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2 mb-1">
+                    <RefreshCw className={`w-4 h-4 ${multiCodeMode === 'shuffle' ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400'}`} />
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">
+                      Đảo thứ tự câu hỏi & đáp án
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Dùng chung 1 bộ câu hỏi mới (không trùng các lần ra đề trước), tự động xáo trộn thứ tự câu trắc nghiệm và phương án A/B/C/D. Nhanh, phù hợp nhiều mã đề.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMultiCodeMode('distinct')}
+                  className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    multiCodeMode === 'distinct'
+                      ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2 mb-1">
+                    <Sparkles className={`w-4 h-4 ${multiCodeMode === 'distinct' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">
+                      Mỗi mã đề sinh câu hỏi khác nhau
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Mỗi mã đề có nội dung câu hỏi, ngữ cảnh và số liệu hoàn toàn khác nhau (cùng ma trận, mức độ và điểm từng câu). Tối đa 4 bộ độc lập{codeCount > 4 ? '; các mã từ 105 trở đi sẽ đảo từ 4 bộ độc lập này' : ''}.
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Submit Action Button */}

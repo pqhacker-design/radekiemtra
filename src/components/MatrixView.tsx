@@ -184,19 +184,75 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
     const p2ItemPts = p2Statements > 0 ? p2Pts / p2Statements : 0.25;
     const p3Pts = metadata.questionCounts?.part3_PointsPerQuestion ?? 0.5;
 
-    // Tính điểm tự luận theo câu hỏi thực tế trong đề hoặc cấu hình
+    // Tính điểm tự luận CHÍNH XÁC theo điểm riêng của từng câu Tự luận trong đề (không chia đều trung bình)
     const examQuestions = examPackage.exams?.[0]?.questions || [];
     const essayQuestions = examQuestions.filter((q) => q.partType === 'PART4');
     const examP4Score = essayQuestions.reduce((s, q) => s + (q.points || 0), 0);
     const configuredScores = calculateExamScores(metadata.questionCounts || ({} as any));
     const targetPart4Score = examP4Score > 0 ? examP4Score : (configuredScores.part4Score || 3.0);
     const targetPart4Count = metadata.questionCounts?.part4_Essay || essayQuestions.length || 3;
-    const p4Pts = targetPart4Count > 0 ? Math.round((targetPart4Score / targetPart4Count) * 100) / 100 : 1.0;
+    const avgP4Pts = targetPart4Count > 0 ? Math.round((targetPart4Score / targetPart4Count) * 100) / 100 : 1.0;
+
+    const extractUniqueQuestionNumbers = (vals: Array<string | number | undefined>): number[] => {
+      const nums = new Set<number>();
+      for (const v of vals) {
+        if (v === undefined || v === null) continue;
+        const s = String(v).trim();
+        if (!s || s === '-' || s === '0') continue;
+        const tokens = s.split(/[,;+\n]/).map((t) => t.trim()).filter(Boolean);
+        for (const tok of tokens) {
+          const rangeMatch = tok.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+          if (rangeMatch) {
+            const start = parseInt(rangeMatch[1], 10);
+            const end = parseInt(rangeMatch[2], 10);
+            if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start && end - start < 20) {
+              for (let n = start; n <= end; n++) nums.add(n);
+              continue;
+            }
+          }
+          const numMatch = tok.match(/\d+/);
+          if (numMatch) {
+            const parsedNum = parseInt(numMatch[0], 10);
+            if (!Number.isNaN(parsedNum) && parsedNum > 0) nums.add(parsedNum);
+          }
+        }
+      }
+      return Array.from(nums);
+    };
+
+    const rowP4Nums = extractUniqueQuestionNumbers([
+      row.part4?.remember,
+      row.part4?.understand,
+      row.part4?.apply,
+      row.part4?.advanced,
+    ]);
+
+    let p4Points = 0;
+    if (rowP4Nums.length > 0 && (essayQuestions.length > 0 || configuredScores.essayDetails.length > 0)) {
+      let matchedExact = false;
+      for (const qNum of rowP4Nums) {
+        const matchedQ = essayQuestions.find((q) => q.number === qNum);
+        const matchedSpec = configuredScores.essayDetails.find((d) => d.questionNumber === qNum);
+        if (matchedQ && typeof matchedQ.points === 'number' && matchedQ.points > 0) {
+          p4Points += matchedQ.points;
+          matchedExact = true;
+        } else if (matchedSpec && matchedSpec.points > 0) {
+          p4Points += matchedSpec.points;
+          matchedExact = true;
+        } else {
+          p4Points += avgP4Pts;
+        }
+      }
+      if (!matchedExact) {
+        p4Points = (p4_rem + p4_und + p4_app) * avgP4Pts;
+      }
+    } else {
+      p4Points = (p4_rem + p4_und + p4_app) * avgP4Pts;
+    }
 
     const p1Points = (p1_rem + p1_und + p1_app) * p1Pts;
     const p2Points = (p2_rem + p2_und + p2_app) * p2ItemPts;
     const p3Points = (p3_rem + p3_und + p3_app) * p3Pts;
-    const p4Points = (p4_rem + p4_und + p4_app) * p4Pts;
 
     const totalPoints = Math.round((p1Points + p2Points + p3Points + p4Points) * 100) / 100;
     const totalQuestions = totalRemember + totalUnderstand + totalApply;
